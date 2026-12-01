@@ -107,6 +107,11 @@ function otlpLogs(bytes, tenant) {
         const time_unix_nano = fields.get(1)[0].toString();
         const diagnostic = { time_unix_nano, body, attributes };
         const payload = securityPayload(JSON.stringify(diagnostic));
+        if (payload.event_name === 'beacon.security.sbom.inventory') {
+          const runtimeVersion = /^(?:1\.)?([1-9]\d*)/.exec(resource['process.runtime.version']);
+          assert(runtimeVersion, 'Missing Java runtime version in the OTLP Resource');
+          assert.equal(attributes.language_version, runtimeVersion[1]);
+        }
         assert.equal(resource['service.name'], 'beacon-security-smoke');
         if (tenant !== 'default') assert.equal(resource['tenant.id'], tenant);
         assert.equal(fields.get(2)[0], 9);

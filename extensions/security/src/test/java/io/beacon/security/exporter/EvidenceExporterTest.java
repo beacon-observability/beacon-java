@@ -637,10 +637,14 @@ class EvidenceExporterTest {
       assertThat(log.getSeverityText()).isEqualTo("INFO");
       assertThat(body.containsKey("status")).isFalse();
       if (!inventory) {
+        assertThat(log.getAttributes().get(stringKey("language_version"))).isNull();
         assertThat(body.get("attack_evidence"))
             .isEqualTo(map("status", "unknown", "reason", "analysis_unavailable"));
       }
       if (inventory) {
+        String specificationVersion = System.getProperty("java.specification.version");
+        assertThat(log.getAttributes().get(stringKey("language_version")))
+            .isEqualTo("1.8".equals(specificationVersion) ? "8" : specificationVersion);
         assertThat(body.get("started_at")).isEqualTo("2026-10-27T09:00:00.000Z");
         assertThat(((Number) body.get("uptime_ms")).longValue()).isEqualTo(123456L);
         assertThat(body.keySet())

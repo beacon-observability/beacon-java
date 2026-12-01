@@ -13,6 +13,7 @@ full logical events and historical complete v2 JSON.
 | Event time | Native OTLP LogRecord `time_unix_nano`, Unix epoch nanoseconds. |
 | Finding occurrence ID | LogRecord `attributes.event_id`, preserving the logical occurrence value. |
 | Inventory event ID | LogRecord `attributes.event_id`, the existing deterministic round/part ID. |
+| Inventory Java version | LogRecord `attributes.language_version`, the Java major version as a string, for example `8` or `21`. |
 | Event source | Existing Body `source` and LogRecord `attributes.source`. |
 | Other event data | One compact, single-line JSON object directly in string Body. |
 

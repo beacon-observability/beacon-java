@@ -20,7 +20,6 @@ import io.beacon.security.core.SecurityLogRecord;
 import io.beacon.security.core.Settings;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
-import io.opentelemetry.api.logs.LogRecordBuilder;
 import io.opentelemetry.api.logs.Severity;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
@@ -54,9 +53,6 @@ import javax.annotation.Nullable;
 
 public final class EvidenceExporter implements AutoCloseable {
   private static final Logger logger = Logger.getLogger(EvidenceExporter.class.getName());
-  // Java 8 reports its specification version as "1.8".
-  private static final String JAVA_LANGUAGE_VERSION =
-      System.getProperty("java.specification.version").replaceFirst("^1\\.", "");
 
   private final ObjectMapper json = new ObjectMapper();
   private final LongSupplier nanoClock;
@@ -344,27 +340,25 @@ public final class EvidenceExporter implements AutoCloseable {
     Map<String, Object> event = encoded.event;
     String body = new String(encoded.bytes, UTF_8);
     try {
-      LogRecordBuilder log =
-          GlobalOpenTelemetry.get()
-              .getLogsBridge()
-              .loggerBuilder(Events.PRODUCT)
-              .setInstrumentationVersion(Identity.VERSION)
-              .build()
-              .logRecordBuilder()
-              .setContext(invocationContext(entry.context, event))
-              .setTimestamp(encoded.record.timeUnixNano, NANOSECONDS)
-              .setSeverity(Severity.INFO)
-              .setSeverityText("INFO")
-              .setBody(body)
-              .setEventName(String.valueOf(event.get("event_name")))
-              .setAttribute(AttributeKey.stringKey("event_id"), encoded.record.eventId)
-              .setAttribute(AttributeKey.stringKey("source"), String.valueOf(event.get("source")))
-              .setAttribute(
-                  AttributeKey.stringKey("event.name"), String.valueOf(event.get("event_name")));
-      if (channel.equals("sbom")) {
-        log.setAttribute(AttributeKey.stringKey("language_version"), JAVA_LANGUAGE_VERSION);
-      }
-      log.emit();
+      GlobalOpenTelemetry.get()
+          .getLogsBridge()
+          .loggerBuilder(Events.PRODUCT)
+          .setInstrumentationVersion(Identity.VERSION)
+          .build()
+          .logRecordBuilder()
+          .setContext(invocationContext(entry.context, event))
+          .setTimestamp(encoded.record.timeUnixNano, NANOSECONDS)
+          .setSeverity(Severity.INFO)
+          .setSeverityText("INFO")
+          .setBody(body)
+          .setEventName(String.valueOf(event.get("event_name")))
+          .setAttribute(AttributeKey.stringKey("event_id"), encoded.record.eventId)
+          .setAttribute(AttributeKey.stringKey("source"), String.valueOf(event.get("source")))
+          .setAttribute(
+              AttributeKey.stringKey("event.name"), String.valueOf(event.get("event_name")))
+          .setAttribute(
+              AttributeKey.stringKey("language_version"), SecurityLogRecord.JAVA_LANGUAGE_VERSION)
+          .emit();
       lastOtelCall = System.currentTimeMillis();
       counter(channel + ".otel_api_emitted").incrementAndGet();
     } catch (Throwable error) {

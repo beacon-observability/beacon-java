@@ -621,12 +621,15 @@ class EvidenceExporterTest {
       sdk.close();
     }
     assertThat(logs.records).hasSize(2);
+    String specificationVersion = System.getProperty("java.specification.version");
+    String languageVersion = "1.8".equals(specificationVersion) ? "8" : specificationVersion;
     for (LogRecordData log : logs.records) {
       Map<?, ?> body = json.readValue(log.getBodyValue().asString(), Map.class);
       for (String key : asList("message", "observed_at", "occurrence_id", "event_id")) {
         assertThat(body.containsKey(key)).isFalse();
       }
       assertThat(log.getAttributes().get(stringKey("event_id"))).isNotBlank();
+      assertThat(log.getAttributes().get(stringKey("language_version"))).isEqualTo(languageVersion);
       assertThat(log.getTimestampEpochNanos()).isPositive();
       boolean inventory = "beacon.security.sbom.inventory".equals(log.getEventName());
       String source = inventory ? "beacon_security_sbom" : "beacon_security";
@@ -637,14 +640,10 @@ class EvidenceExporterTest {
       assertThat(log.getSeverityText()).isEqualTo("INFO");
       assertThat(body.containsKey("status")).isFalse();
       if (!inventory) {
-        assertThat(log.getAttributes().get(stringKey("language_version"))).isNull();
         assertThat(body.get("attack_evidence"))
             .isEqualTo(map("status", "unknown", "reason", "analysis_unavailable"));
       }
       if (inventory) {
-        String specificationVersion = System.getProperty("java.specification.version");
-        assertThat(log.getAttributes().get(stringKey("language_version")))
-            .isEqualTo("1.8".equals(specificationVersion) ? "8" : specificationVersion);
         assertThat(body.get("started_at")).isEqualTo("2026-10-27T09:00:00.000Z");
         assertThat(((Number) body.get("uptime_ms")).longValue()).isEqualTo(123456L);
         assertThat(body.keySet())
@@ -826,7 +825,10 @@ class EvidenceExporterTest {
     assertThat(diagnostic.get("body")).isEqualTo(body);
     assertThat(diagnostic.get("time_unix_nano"))
         .isEqualTo(Long.toString(logs.records.get(0).getTimestampEpochNanos()));
-    assertThat(((Map<?, ?>) diagnostic.get("attributes")).get("event_id")).isEqualTo("ev-original");
+    Map<?, ?> attributes = (Map<?, ?>) diagnostic.get("attributes");
+    assertThat(attributes.get("event_id")).isEqualTo("ev-original");
+    assertThat(attributes.get("language_version"))
+        .isEqualTo(logs.records.get(0).getAttributes().get(stringKey("language_version")));
   }
 
   @Test

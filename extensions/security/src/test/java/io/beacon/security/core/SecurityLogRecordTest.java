@@ -42,13 +42,17 @@ class SecurityLogRecordTest {
     Map<String, Object> expected = fixture(name);
     SecurityLogRecord record = record(event);
     Map<String, Object> actual = parse(record.diagnostic(json, event));
+    Map<?, ?> attributes = (Map<?, ?>) actual.get("attributes");
+    assertThat(attributes.remove("language_version"))
+        .isEqualTo(SecurityLogRecord.JAVA_LANGUAGE_VERSION);
     assertThat(actual).isEqualTo(expected);
     Map<String, Object> body = parse(record.body);
     event.remove("observed_at");
     event.remove("occurrence_id");
     assertThat(body)
         .isEqualTo(event)
-        .doesNotContainKeys("message", "observed_at", "occurrence_id", "event_id");
+        .doesNotContainKeys(
+            "message", "observed_at", "occurrence_id", "event_id", "language_version");
     assertThat(new String(record.body, UTF_8)).doesNotContain("\n", "\r");
     assertThat(record(original).eventId).isEqualTo(record.eventId);
   }

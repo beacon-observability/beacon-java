@@ -4,7 +4,21 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Unreleased
 
-- Report the Java major version in the `language_version` attribute of security finding and SBOM inventory logs.
+## Version 1.5.2 (2026-12-03)
+
+### Added
+
+- Report the Java runtime major version (for example, `8` or `21`) as a string in the
+  `language_version` LogRecord attribute on Security findings and runtime SBOM inventory records.
+  ([#82](https://github.com/beacon-observability/beacon-java/pull/82))
+
+### Fixed
+
+- Restore clean builds of the Restlet 1.1 and 2.0 instrumentations by resolving their dependencies
+  from a working Maven repository.
+  ([#83](https://github.com/beacon-observability/beacon-java/pull/83))
+
+**Full Changelog**: [v1.5.1...v1.5.2](https://github.com/beacon-observability/beacon-java/compare/v1.5.1...v1.5.2)
 
 ## Version 1.5.1 (2026-11-26)
 

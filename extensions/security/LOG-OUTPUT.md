@@ -13,6 +13,7 @@ full logical events and historical complete v2 JSON.
 | Event time | Native OTLP LogRecord `time_unix_nano`, Unix epoch nanoseconds. |
 | Finding occurrence ID | LogRecord `attributes.event_id`, preserving the logical occurrence value. |
 | Inventory event ID | LogRecord `attributes.event_id`, the existing deterministic round/part ID. |
+| Java version | LogRecord `attributes.language_version` on findings and inventory records. The value is the Java major version as a string, for example `8` or `21`. |
 | Event source | Existing Body `source` and LogRecord `attributes.source`. |
 | Other event data | One compact, single-line JSON object directly in string Body. |
 
@@ -49,7 +50,7 @@ splitting retains every dependency exactly once.
 Optional evidence JSONL is a file-only logical record:
 
 ```json
-{"time_unix_nano":"1790899200000000000","body":"{\"schema_version\":2,...}","attributes":{"event_id":"ev-...","source":"beacon_security","event.name":"beacon.security.finding"}}
+{"time_unix_nano":"1790899200000000000","body":"{\"schema_version\":2,...}","attributes":{"event_id":"ev-...","source":"beacon_security","event.name":"beacon.security.finding","language_version":"21"}}
 ```
 
 This illustrative Body is abbreviated. Actual lines retain the exact OTLP Body

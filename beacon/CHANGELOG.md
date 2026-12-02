@@ -4,6 +4,8 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Unreleased
 
+- Report the Java major version in the `language_version` attribute of security finding and SBOM inventory logs.
+
 ## Version 1.5.1 (2026-11-26)
 
 - **Breaking:** Correct Security Logs to the merged `beacon-security-log-record-v1`

@@ -356,6 +356,8 @@ public final class EvidenceExporter implements AutoCloseable {
           .setAttribute(AttributeKey.stringKey("source"), String.valueOf(event.get("source")))
           .setAttribute(
               AttributeKey.stringKey("event.name"), String.valueOf(event.get("event_name")))
+          .setAttribute(
+              AttributeKey.stringKey("language_version"), SecurityLogRecord.JAVA_LANGUAGE_VERSION)
           .emit();
       lastOtelCall = System.currentTimeMillis();
       counter(channel + ".otel_api_emitted").incrementAndGet();

@@ -20,6 +20,9 @@ import java.util.regex.Pattern;
 /** Moves event time and occurrence identity out of the compact Security JSON Body. */
 public final class SecurityLogRecord {
   public static final String PROFILE = "beacon-security-log-record-v1";
+  // Java 8 reports its specification version as "1.8".
+  public static final String JAVA_LANGUAGE_VERSION =
+      System.getProperty("java.specification.version").replaceFirst("^1\\.", "");
   private static final Pattern EVENT_TIME =
       Pattern.compile("\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z");
 
@@ -105,7 +108,9 @@ public final class SecurityLogRecord {
                     "source",
                     event.get("source"),
                     "event.name",
-                    event.get("event_name"))));
+                    event.get("event_name"),
+                    "language_version",
+                    JAVA_LANGUAGE_VERSION)));
   }
 
   private static String text(Map<String, ?> values, String key) {

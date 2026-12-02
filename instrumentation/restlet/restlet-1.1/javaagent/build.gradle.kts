@@ -27,7 +27,12 @@ muzzle {
 
 repositories {
   mavenCentral()
-  maven("https://maven.restlet.talend.com/")
+  maven("https://nexus.xwiki.org/nexus/content/groups/public/") {
+    content {
+      includeGroup("org.restlet")
+      includeGroup("com.noelios.restlet")
+    }
+  }
   mavenLocal()
 }
 

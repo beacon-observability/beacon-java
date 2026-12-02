@@ -4,7 +4,7 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Unreleased
 
-## Version 1.6.0 (2026-12-03)
+## Version 1.5.2 (2026-12-03)
 
 ### Added
 
@@ -18,7 +18,7 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
   from a working Maven repository.
   ([#83](https://github.com/beacon-observability/beacon-java/pull/83))
 
-**Full Changelog**: [v1.5.1...v1.6.0](https://github.com/beacon-observability/beacon-java/compare/v1.5.1...v1.6.0)
+**Full Changelog**: [v1.5.1...v1.5.2](https://github.com/beacon-observability/beacon-java/compare/v1.5.1...v1.5.2)
 
 ## Version 1.5.1 (2026-11-26)
 

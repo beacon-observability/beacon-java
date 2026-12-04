@@ -64,7 +64,7 @@ class ProfilingHttpExportTest {
   }
 
   @Test
-  void shouldExportProfilesToDatakitEndpoint() {
+  void shouldExportProfilesWithResourceIdentityTags() {
     await()
         .atMost(Duration.ofSeconds(20))
         .untilAsserted(
@@ -80,9 +80,10 @@ class ProfilingHttpExportTest {
               assertThat(body).contains("\"family\":\"java\"");
               assertThat(body).contains("\"language\":\"java\"");
               assertThat(body).contains("\"format\":\"jfr\"");
-              assertThat(body).contains("\"tags_profiler\":\"service:profiling-test-service");
-              assertThat(body).contains("env:prod");
-              assertThat(body).contains("version:1.2.3");
+              assertThat(body)
+                  .contains(
+                      "\"tags_profiler\":\"service.name:profiling-test-service,"
+                          + "deployment.environment.name:prod,service.version:1.2.3,host:");
               assertThat(body).contains("host:profiling-host");
               assertThat(body).contains("library_type:opentelemetry-javaagent");
               assertThat(body).contains("language:jvm");

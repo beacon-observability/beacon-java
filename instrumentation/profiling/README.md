@@ -70,8 +70,7 @@ java \
   -Dotel.profiling.exporter=http \
   -Dotel.profiling.endpoint=http://localhost:9529/profiling/v1/input \
   -Dotel.service.name=checkout \
-  -Dotel.service.version=1.2.3 \
-  -Dotel.resource.attributes=deployment.environment.name=prod \
+  -Dotel.resource.attributes=deployment.environment.name=prod,service.version=1.2.3 \
   -jar app.jar
 ```
 
@@ -92,6 +91,11 @@ The Datakit exporter sends:
 
 The generated `event.json` includes `tags_profiler`, `start`, `end`, `family=java`,
 `language=java`, and `format=jfr`.
+
+HTTP uploads write nonempty `service.name`, `deployment.environment.name`, and `service.version`
+Resource attributes directly to `event.json.tags_profiler`. Configure `deployment.environment.name`
+to group profiles by environment. The [shared Profiling identity contract](https://github.com/beacon-observability/beacon/blob/main/docs/profiling-service-identity.md)
+defines how receivers map these keys to grouping labels.
 
 When `otel.profiling.memory.enabled=true`, the profiler turns on a memory-oriented
 JFR overlay on top of the built-in `profile` template. You can also override allocation

@@ -43,8 +43,10 @@ dependencies {
 
   implementation("com.fasterxml.jackson.core:jackson-databind")
 
+  testImplementation("io.opentelemetry:opentelemetry-api-incubator")
   testImplementation("io.opentelemetry:opentelemetry-sdk")
   testImplementation("io.opentelemetry:opentelemetry-sdk-logs")
+  testImplementation(project(":declarative-config-bridge"))
   testImplementation(project(":javaagent-extension-api"))
   testImplementation("org.junit.jupiter:junit-jupiter")
   testCompileOnly("com.google.code.findbugs:jsr305")

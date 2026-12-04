@@ -8,6 +8,7 @@ package io.beacon.security.extension;
 import static java.util.logging.Level.WARNING;
 
 import io.beacon.security.core.Settings;
+import io.opentelemetry.instrumentation.api.incubator.config.internal.DeclarativeConfigUtil;
 import io.opentelemetry.javaagent.extension.AgentListener;
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk;
 import java.lang.instrument.Instrumentation;
@@ -36,6 +37,9 @@ public final class SecurityAgentListener implements AgentListener {
           "[BeaconSecurity] loaded-class observation unavailable; SBOM remains deployment inventory: {0}",
           error.getClass().getSimpleName());
     }
-    SecurityRuntime.start(instrumentation);
+    SecurityRuntime.start(
+        instrumentation,
+        DeclarativeConfigUtil.getInstrumentationConfig(sdk.getOpenTelemetrySdk(), "beacon_security")
+            .get("sbom"));
   }
 }

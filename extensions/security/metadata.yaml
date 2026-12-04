@@ -9,6 +9,16 @@ configurations:
     description: Enables runtime SBOM collection when Beacon Security is enabled.
     type: boolean
     default: true
+  - name: otel.instrumentation.beacon-security.sbom.resend-interval-seconds
+    declarative_name: java.beacon_security.sbom.resend_interval_seconds
+    description: Minimum interval in seconds before resending an unchanged runtime dependency snapshot.
+    type: int
+    default: 1800
+  - name: otel.instrumentation.beacon-security.sbom.local-output-mode
+    declarative_name: java.beacon_security.sbom.local_output_mode
+    description: Use full for all diagnostic fields or package for a snapshot without component location evidence.
+    type: string
+    default: full
   - name: beacon.security.local-output.enabled
     description: Enables process-local diagnostic snapshots; production Kubernetes workloads should normally use OTLP only.
     type: boolean

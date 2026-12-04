@@ -17,6 +17,7 @@ import io.beacon.security.core.StackFrames;
 import io.beacon.security.core.Values;
 import io.beacon.security.exporter.EvidenceExporter;
 import io.beacon.security.sbom.SbomInventory;
+import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.context.Context;
@@ -41,16 +42,18 @@ public final class SecurityRuntime {
 
   private SecurityRuntime() {}
 
-  static void start(Instrumentation instrumentation) {
+  static void start(Instrumentation instrumentation, DeclarativeConfigProperties sbomConfig) {
     if (Settings.enabled("beacon.security.sbom.enabled", true)) {
       inventory =
           new SbomInventory(
               instrumentation,
               event -> {
-                EXPORTER.emit(event, Context.root(), false);
+                boolean queued = EXPORTER.emit(event, Context.root(), false);
                 EXPORTER.ledger().sbom(event);
+                return queued;
               },
-              SecurityConfiguration.applicationIdentity);
+              SecurityConfiguration.applicationIdentity,
+              sbomConfig);
       inventory.start();
     } else {
       EXPORTER.ledger().sbom(Values.map("status", "disabled"));

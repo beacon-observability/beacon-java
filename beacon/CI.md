@@ -123,7 +123,7 @@ Inherited `*.lock.yml` generated files are also protected by repository conditio
 2. Push only the prepared `main` development branch and set the remote default branch to `main`. Do not blindly push old branches or all historical tags.
 3. Enable the required test workflows and run one pull-request and one main-branch build to confirm that dependencies, runners, networking, and check permissions work.
 4. The maintainers are `@lrwh` and `@songlonqi-java`. Maintain them in [CODEOWNERS](../.github/CODEOWNERS), and verify both accounts' repository permissions and the `main` Ruleset.
-5. Confirm that workflow and documentation links are accessible with the intended readers' permissions, and update the pending-release status in the [Beacon product repository](https://github.com/beacon-observability/beacon).
+5. Confirm that workflow and documentation links are accessible with the intended readers' permissions.
 
 ## Items still to confirm
 

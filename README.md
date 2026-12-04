@@ -16,13 +16,13 @@ Download the [latest stable Beacon Java release](https://github.com/beacon-obser
 - [CI and initial launch checklist](beacon/CI.md)
 - [Automatic text log correlation for Logback and Log4j](beacon/LOGGING.md)
 - [Beacon Security for Java](extensions/security/README.md)
-- [Shared Beacon Security specification](https://github.com/beacon-observability/beacon-security-spec)
+- [Shared Beacon Security specification](https://github.com/beacon-observability/beacon-spec/blob/main/SECURITY-SPEC.md)
 
 The development branch is `main`. With JDK 25, run `./gradlew :javaagent:assemble`. The complete agent is written to `javaagent/build/libs/beacon-javaagent-<Beacon-version>.jar`. See [beacon/version.properties](beacon/version.properties) for the product version. A successful build alone does not constitute release acceptance.
 
 ## Product and upstream
 
-- [Beacon product repository](https://github.com/beacon-observability/beacon)
+- [Beacon Docs](https://beacon-observability.github.io/docs/)
 - [OpenTelemetry Java Instrumentation](https://github.com/open-telemetry/opentelemetry-java-instrumentation)
 - [Initial import commit](https://github.com/beacon-observability/beacon-java/commit/73a8f7edd0415f0e8651d3d1f3f295e6e6d4d1ea)
 

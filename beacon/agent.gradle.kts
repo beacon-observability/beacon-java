@@ -43,7 +43,7 @@ val securityWireProfile = securitySpec.getProperty("wireProfile")
 require(securityWireProfile == "beacon-security-log-record-v1") {
   "Unexpected Beacon Security wire profile: $securityWireProfile"
 }
-require(securitySpecRepository == "https://github.com/beacon-observability/beacon-security-spec") {
+require(securitySpecRepository == "https://github.com/beacon-observability/beacon-spec") {
   "Unexpected Beacon Security specification repository: $securitySpecRepository"
 }
 require(Regex("[0-9a-f]{40}").matches(securitySpecRevision)) {

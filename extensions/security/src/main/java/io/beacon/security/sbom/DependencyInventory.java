@@ -29,8 +29,8 @@ final class DependencyInventory {
 
   // CycloneDX properties and hashes are validated as lists of objects before publication.
   @SuppressWarnings("unchecked")
-  static List<Map<String, Object>> events(
-      Map<String, Object> event, Iterable<Map<String, Object>> records) throws IOException {
+  static List<Map<String, Object>> dependencies(Iterable<Map<String, Object>> records)
+      throws IOException {
     Map<String, Map<String, Object>> unique = new TreeMap<>();
     for (Map<String, Object> record : records) {
       boolean loaded = false;
@@ -46,6 +46,11 @@ final class DependencyInventory {
       Map<String, Object> row = dependency(record);
       unique.put(json.writeValueAsString(row), row);
     }
+    return new ArrayList<>(unique.values());
+  }
+
+  static List<Map<String, Object>> events(
+      Map<String, Object> event, List<Map<String, Object>> dependencies) throws IOException {
     Map<String, Object> envelope = Events.record(event);
     envelope.put("event_name", "beacon.security.sbom.inventory");
     envelope.put("part_index", Integer.MAX_VALUE);
@@ -63,7 +68,7 @@ final class DependencyInventory {
     List<Map<String, Object>> chunk = new ArrayList<>();
     chunks.add(chunk);
     int bytes = overhead;
-    for (Map<String, Object> row : unique.values()) {
+    for (Map<String, Object> row : dependencies) {
       // Rows are embedded once in the compact Body, not escaped inside a message string.
       int size = json.writeValueAsBytes(row).length;
       if (overhead + size > maximum) {

@@ -129,35 +129,37 @@ public final class EvidenceExporter implements AutoCloseable {
     return ledger;
   }
 
-  public void emit(Map<String, Object> event, Context context, boolean evidence) {
+  /** Returns whether this event was accepted by the local export queue. */
+  public boolean emit(Map<String, Object> event, Context context, boolean evidence) {
     Object name = event.get("event_name");
     if (!"beacon.security.finding".equals(name) && !"beacon.security.sbom.inventory".equals(name)) {
-      return;
+      return false;
     }
     if ("beacon.security.finding".equals(name)
         && "no_evidence".equals(AttackEvidence.status(event))
         && !Settings.enabled("beacon.security.export.no-evidence.enabled", false)) {
-      return;
+      return false;
     }
     String channel = "beacon.security.sbom.inventory".equals(name) ? "sbom" : "security";
     if (channel.equals("sbom")
         && (!(event.get("dependencies") instanceof List)
             || event.containsKey("error")
             || "error".equals(event.get("status")))) {
-      return;
+      return false;
     }
     int priority = channel.equals("sbom") ? 0 : priority(event);
     ArrayBlockingQueue<Entry> target =
         channel.equals("sbom") ? sbomQueue : priority == 2 ? evidenceQueue : queue;
     if (!running) {
       loss(channel + ".closed");
-      return;
+      return false;
     }
     if (!target.offer(new Entry(Events.record(event), context, evidence, priority))) {
       loss(channel + ".queue_full");
-    } else {
-      counter(channel + ".queued").incrementAndGet();
+      return false;
     }
+    counter(channel + ".queued").incrementAndGet();
+    return true;
   }
 
   public long dropped() {

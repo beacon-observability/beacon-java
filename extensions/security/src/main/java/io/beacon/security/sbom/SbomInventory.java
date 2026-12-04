@@ -19,6 +19,8 @@ import io.beacon.security.core.Events;
 import io.beacon.security.core.Identity;
 import io.beacon.security.core.Settings;
 import io.beacon.security.core.Values;
+import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
+import io.opentelemetry.sdk.autoconfigure.spi.ConfigurationException;
 import java.io.File;
 import java.io.IOException;
 import java.lang.instrument.Instrumentation;
@@ -46,22 +48,25 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 
 public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiver {
   private static final Logger logger = Logger.getLogger(SbomInventory.class.getName());
   private static final String PROCESS_INSTANCE_ID = Identity.INSTANCE;
+  private static final int DEFAULT_RESEND_SECONDS = 1800;
 
   private final Instrumentation instrumentation;
   private final RuntimeMXBean runtime = ManagementFactory.getRuntimeMXBean();
   private final Path javaHome = realPath(Paths.get(System.getProperty("java.home")));
   private final Map<String, String> identity;
-  private final Consumer<Map<String, Object>> events;
+  private final Predicate<Map<String, Object>> enqueueEvent;
   private final ObjectMapper json = new ObjectMapper();
   private final Path output;
   private final boolean localOutputEnabled =
       Settings.enabled("beacon.security.local-output.enabled", false);
+  private final boolean packageOutput;
   private final int maxComponents = Settings.limit("beacon.security.sbom.max.components", 10000);
   private final Map<String, Component> components = new TreeMap<>();
   private final Map<String, String> locations = new HashMap<>();
@@ -80,22 +85,47 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
   private volatile Map<String, Map<String, Object>> published = emptyMap();
   private long collectedAt;
   private long collectedUptimeMillis;
+  private String enqueuedFingerprint;
+  private long enqueuedUptimeMillis;
+  private boolean retrySnapshot;
   private volatile long lastFailure;
   private volatile String lastErrorType;
   private boolean awaitingApplication;
   private final int refreshSeconds = Settings.limit("beacon.security.sbom.refresh.seconds", 300);
+  private final long resendMillis;
 
   public SbomInventory(Instrumentation instrumentation, Consumer<Map<String, Object>> events) {
-    this(instrumentation, events, emptyMap());
+    this(
+        instrumentation,
+        event -> {
+          events.accept(event);
+          return true;
+        },
+        emptyMap());
   }
 
   public SbomInventory(
       Instrumentation instrumentation,
-      Consumer<Map<String, Object>> events,
+      Predicate<Map<String, Object>> enqueueEvent,
       Map<String, String> identity) {
+    this(instrumentation, enqueueEvent, identity, DeclarativeConfigProperties.empty());
+  }
+
+  public SbomInventory(
+      Instrumentation instrumentation,
+      Predicate<Map<String, Object>> enqueueEvent,
+      Map<String, String> identity,
+      DeclarativeConfigProperties sbomConfig) {
     this.identity = new LinkedHashMap<>(identity);
     this.instrumentation = instrumentation;
-    this.events = event -> events.accept(Events.record(event));
+    this.enqueueEvent = event -> enqueueEvent.test(Events.record(event));
+    resendMillis = SECONDS.toMillis(resendSeconds(sbomConfig));
+    String localOutputMode = sbomConfig.getString("local_output_mode", "full");
+    packageOutput = "package".equals(localOutputMode);
+    if (!packageOutput && !"full".equals(localOutputMode)) {
+      logger.warning(
+          "[BeaconSecurity] Invalid otel.instrumentation.beacon-security.sbom.local-output-mode; using full");
+    }
     json.getFactory()
         .setStreamReadConstraints(
             StreamReadConstraints.builder().maxNestingDepth(64).maxStringLength(65536).build());
@@ -112,6 +142,22 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
     if (instrumentation == null) {
       reasons.add("loaded_class_observation_unavailable");
     }
+  }
+
+  private static int resendSeconds(DeclarativeConfigProperties config) {
+    try {
+      int seconds = config.getInt("resend_interval_seconds", DEFAULT_RESEND_SECONDS);
+      if (seconds > 0) {
+        return seconds;
+      }
+    } catch (ConfigurationException ignored) {
+      // The flat configuration bridge rejects non-integer values.
+    }
+    logger.log(
+        WARNING,
+        "[BeaconSecurity] Invalid otel.instrumentation.beacon-security.sbom.resend-interval-seconds; using {0} seconds",
+        DEFAULT_RESEND_SECONDS);
+    return DEFAULT_RESEND_SECONDS;
   }
 
   public Path output() {
@@ -352,18 +398,26 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
         purls.computeIfAbsent(component.purl, key -> new ArrayList<>()).add(component.ref);
       }
     }
+    List<Map<String, Object>> dependencies = DependencyInventory.dependencies(records.values());
+    String fingerprint = Component.digest(json.writeValueAsBytes(dependencies));
+    boolean shouldEnqueue =
+        retrySnapshot
+            || !fingerprint.equals(enqueuedFingerprint)
+            || collectedUptimeMillis - enqueuedUptimeMillis >= resendMillis;
     List<Map<String, Object>> inventoryEvents =
-        DependencyInventory.events(
-            map(
-                "event_name",
-                "beacon.security.sbom.inventory",
-                "observed_at",
-                Events.timestamp(collectedAt),
-                "started_at",
-                Events.timestamp(runtime.getStartTime()),
-                "uptime_ms",
-                collectedUptimeMillis),
-            records.values());
+        shouldEnqueue
+            ? DependencyInventory.events(
+                map(
+                    "event_name",
+                    "beacon.security.sbom.inventory",
+                    "observed_at",
+                    Events.timestamp(collectedAt),
+                    "started_at",
+                    Events.timestamp(runtime.getStartTime()),
+                    "uptime_ms",
+                    collectedUptimeMillis),
+                dependencies)
+            : emptyList();
     Map<String, Map<String, Object>> resolved = new HashMap<>();
     Map<String, Map<String, Object>> metadata = new HashMap<>();
     for (Map.Entry<String, String> entry : locations.entrySet()) {
@@ -390,7 +444,7 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
       }
     }
     if (failure == null) {
-      if (refreshedAt == 0 && emptyList().equals(inventoryEvents.get(0).get("dependencies"))) {
+      if (refreshedAt == 0 && dependencies.isEmpty()) {
         // A premain collection can precede the application class loader. Do not publish a
         // misleading empty inventory and then leave it visible for the full refresh interval.
         awaitingApplication = true;
@@ -399,8 +453,16 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
       // One immutable mapping is visible to all request-side readers.
       published = Collections.unmodifiableMap(resolved);
       refreshedAt = collectedAt;
-      for (Map<String, Object> event : inventoryEvents) {
-        events.accept(event);
+      if (shouldEnqueue) {
+        boolean accepted = true;
+        for (Map<String, Object> event : inventoryEvents) {
+          accepted &= enqueueEvent.test(event);
+        }
+        retrySnapshot = !accepted;
+        if (accepted) {
+          enqueuedFingerprint = fingerprint;
+          enqueuedUptimeMillis = collectedUptimeMillis;
+        }
       }
     } else {
       lastFailure = collectedAt;
@@ -496,7 +558,7 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
                             Values.bounded(
                                 System.getProperty("java.runtime.version", "unknown"), 256))))),
             "components",
-            new ArrayList<>(records.values()),
+            localComponents(records),
             "dependencies",
             dependencies,
             "compositions",
@@ -509,12 +571,40 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
     writeDocument(document);
   }
 
+  private List<Map<String, Object>> localComponents(Map<String, Map<String, Object>> records) {
+    if (!packageOutput) {
+      return new ArrayList<>(records.values());
+    }
+    List<Map<String, Object>> components = new ArrayList<>(records.size());
+    for (Map<String, Object> record : records.values()) {
+      Map<String, Object> component = new LinkedHashMap<>(record);
+      Object evidence = record.get("evidence");
+      if (evidence instanceof Map) {
+        Map<?, ?> retained = new LinkedHashMap<>((Map<?, ?>) evidence);
+        retained.remove("occurrences");
+        if (retained.isEmpty()) {
+          component.remove("evidence");
+        } else {
+          component.put("evidence", retained);
+        }
+      }
+      List<?> properties = new ArrayList<>((List<?>) record.get("properties"));
+      properties.removeIf(
+          property ->
+              "beacon:security:sbom:lifecycle".equals(((Map<?, ?>) property).get("name"))
+                  && "current".equals(((Map<?, ?>) property).get("value")));
+      component.put("properties", properties);
+      components.add(component);
+    }
+    return components;
+  }
+
   private void writeDocument(Map<String, Object> document) {
     Path temporary = null;
     try {
       Files.createDirectories(output.getParent());
       temporary = Files.createTempFile(output.getParent(), ".sbom-", ".json");
-      json.writerWithDefaultPrettyPrinter().writeValue(temporary.toFile(), document);
+      json.writeValue(temporary.toFile(), document);
       Files.move(
           temporary, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     } catch (IOException error) {

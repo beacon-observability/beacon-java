@@ -10,6 +10,7 @@ import static java.util.Collections.emptyList;
 import static java.util.Collections.emptyMap;
 import static java.util.Collections.nCopies;
 import static java.util.Collections.singletonList;
+import static java.util.Collections.singletonMap;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -22,11 +23,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.beacon.security.core.Events;
 import io.beacon.security.core.Identity;
 import io.beacon.security.core.SecurityLogRecord;
 import io.beacon.security.core.Values;
+import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
+import io.opentelemetry.instrumentation.config.bridge.DeclarativeConfigBridge;
+import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -48,6 +55,7 @@ import java.security.cert.Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -517,7 +525,7 @@ class SbomInventoryBehaviorTest {
         new SbomInventory(instrumentation(typeAt(artifact.toUri().toURL())), events::add, identity);
     System.setProperty(
         "beacon.security.sbom.output", temp.resolve("second/application.cdx.json").toString());
-    SbomInventory second = new SbomInventory(null, ignored -> {}, identity);
+    SbomInventory second = new SbomInventory(null, ignored -> true, identity);
     try {
       first.refresh();
       second.refresh();
@@ -804,7 +812,7 @@ class SbomInventoryBehaviorTest {
   }
 
   @Test
-  void publishesEveryCollectionEvenWhenUnchanged(@TempDir Path temp) throws Exception {
+  void skipsUnchangedDependenciesBeforeResendInterval(@TempDir Path temp) throws Exception {
     Path artifact = mavenJar(temp, "stable.jar", "org.example", "stable", "1.0.0", "stable");
     System.setProperty("java.class.path", artifact.toString());
     List<Map<String, Object>> events = new ArrayList<>();
@@ -816,14 +824,153 @@ class SbomInventoryBehaviorTest {
     try {
       inventory.refresh();
       inventory.refresh();
-      assertThat(events).hasSize(2);
-      assertThat(events.get(1).get("dependencies")).isEqualTo(events.get(0).get("dependencies"));
-      assertThat(events.get(1).get("observed_at")).isNotEqualTo(events.get(0).get("observed_at"));
-      assertThat(events.get(1))
+      assertThat(events).hasSize(1);
+      assertThat(events.get(0))
           .doesNotContainKeys("revision", "sbom_id", "release_id", "service", "runtime");
     } finally {
       inventory.close();
     }
+  }
+
+  @Test
+  void retriesTheCompleteInventoryAfterOnePartIsRejected(@TempDir Path temp) throws Exception {
+    Class<?>[] loaded = new Class<?>[20];
+    for (int i = 0; i < loaded.length; i++) {
+      Path artifact =
+          mavenJar(temp, "lib-" + i + ".jar", "org.example", "lib-" + i, "1.0.0", "stable");
+      loaded[i] = typeAt(artifact.toUri().toURL());
+    }
+    System.setProperty("beacon.security.local-output.enabled", "false");
+    System.setProperty("beacon.security.evidence.max.bytes", "1024");
+    List<Map<String, Object>> attempts = new ArrayList<>();
+    try (SbomInventory inventory =
+        new SbomInventory(
+            instrumentation(loaded),
+            event -> {
+              attempts.add(event);
+              return attempts.size() != 2;
+            },
+            emptyMap())) {
+      inventory.refresh();
+      int partCount = attempts.size();
+      assertThat(partCount).isGreaterThan(1);
+      inventory.refresh();
+      inventory.refresh();
+      assertThat(attempts).hasSize(2 * partCount);
+      for (int i = 0; i < partCount; i++) {
+        assertThat(attempts.get(i + partCount))
+            .containsEntry("part_index", i)
+            .containsEntry("part_count", partCount)
+            .containsEntry("dependencies", attempts.get(i).get("dependencies"));
+      }
+      assertThat(attempts.get(partCount).get("observed_at"))
+          .isNotEqualTo(attempts.get(0).get("observed_at"));
+    }
+  }
+
+  @Test
+  void retriesAfterRevertingToTheLastAcceptedInventory(@TempDir Path temp) throws Exception {
+    Path first = mavenJar(temp, "first.jar", "org.example", "first", "1.0", "first");
+    Path second = mavenJar(temp, "second.jar", "org.example", "second", "1.0", "second");
+    Class<?> firstType = typeAt(first.toUri().toURL());
+    Class<?> secondType = typeAt(second.toUri().toURL());
+    AtomicReference<Class<?>[]> observed = new AtomicReference<>(new Class<?>[] {firstType});
+    System.setProperty("beacon.security.local-output.enabled", "false");
+    List<Map<String, Object>> attempts = new ArrayList<>();
+    try (SbomInventory inventory =
+        new SbomInventory(
+            instrumentation(observed),
+            event -> {
+              attempts.add(event);
+              return attempts.size() != 2;
+            },
+            emptyMap())) {
+      inventory.refresh();
+      observed.set(new Class<?>[] {firstType, secondType});
+      inventory.refresh();
+      observed.set(new Class<?>[] {firstType});
+      inventory.refresh();
+      inventory.refresh();
+
+      assertThat(attempts).hasSize(3);
+      assertThat((List<?>) attempts.get(1).get("dependencies")).hasSize(2);
+      assertThat(attempts.get(2))
+          .containsEntry("dependencies", attempts.get(0).get("dependencies"));
+    }
+  }
+
+  @Test
+  void packageOutputPreservesArtifactsAndGraphWithLessBytes(@TempDir Path temp) throws Exception {
+    Path first = mavenJar(temp, "first.jar", "org.example", "shared", "1.0", "first");
+    Path second = mavenJar(temp, "second.jar", "org.example", "shared", "1.0", "second");
+    Path helper = mavenJar(temp, "helper.jar", "org.example", "helper", "1.0", "helper");
+    Path declaration = temp.resolve("build.cdx.json");
+    json.writeValue(
+        declaration.toFile(),
+        Values.map(
+            "bomFormat", "CycloneDX",
+            "metadata", Values.map("component", Values.map("bom-ref", "app")),
+            "components",
+                singletonList(
+                    Values.map("bom-ref", "helper", "purl", "pkg:maven/org.example/helper@1.0")),
+            "dependencies",
+                singletonList(Values.map("ref", "app", "dependsOn", singletonList("helper")))));
+    System.setProperty("beacon.security.sbom.build.file", declaration.toString());
+    System.setProperty(
+        "java.class.path", first + File.pathSeparator + second + File.pathSeparator + helper);
+    Instrumentation observed =
+        instrumentation(
+            typeAt(first.toUri().toURL()),
+            typeAt(second.toUri().toURL()),
+            typeAt(helper.toUri().toURL()));
+
+    Path fullOutput = temp.resolve("full.cdx.json");
+    System.setProperty("beacon.security.sbom.output", fullOutput.toString());
+    try (SbomInventory inventory = new SbomInventory(observed, ignored -> {})) {
+      inventory.refresh();
+    }
+    Path packageOutput = temp.resolve("package.cdx.json");
+    System.setProperty("beacon.security.sbom.output", packageOutput.toString());
+    try (SbomInventory inventory =
+        new SbomInventory(
+            observed,
+            ignored -> true,
+            emptyMap(),
+            flatSbomConfig("local-output-mode", "package"))) {
+      inventory.refresh();
+    }
+
+    byte[] fullBytes = Files.readAllBytes(fullOutput);
+    byte[] packageBytes = Files.readAllBytes(packageOutput);
+    ObjectNode full = (ObjectNode) json.readTree(fullBytes);
+    ObjectNode packaged = (ObjectNode) json.readTree(packageBytes);
+    assertThat(packageBytes.length).isLessThan(fullBytes.length);
+    assertThat(new String(fullBytes, UTF_8)).doesNotContain("\n", "\r");
+    assertThat(new String(packageBytes, UTF_8)).doesNotContain("\n", "\r");
+    assertThat(full.path("components").size()).isEqualTo(3);
+    assertThat(full.path("dependencies").size()).isEqualTo(1);
+
+    Set<String> sharedRefs = new HashSet<>();
+    Set<String> sharedHashes = new HashSet<>();
+    for (JsonNode component : full.path("components")) {
+      assertThat(component.path("evidence").path("occurrences").size()).isPositive();
+      if ("pkg:maven/org.example/shared@1.0".equals(component.path("purl").asText())) {
+        sharedRefs.add(component.path("bom-ref").asText());
+        sharedHashes.add(component.path("hashes").path(0).path("content").asText());
+      }
+      ((ObjectNode) component).remove("evidence");
+      ArrayNode properties = (ArrayNode) component.path("properties");
+      for (int i = properties.size() - 1; i >= 0; i--) {
+        if ("beacon:security:sbom:lifecycle".equals(properties.get(i).path("name").asText())) {
+          properties.remove(i);
+        }
+      }
+    }
+    assertThat(sharedRefs).hasSize(2);
+    assertThat(sharedHashes).hasSize(2).doesNotContain("");
+    ((ObjectNode) packaged.path("metadata"))
+        .set("timestamp", full.path("metadata").get("timestamp"));
+    assertThat(packaged).isEqualTo(full);
   }
 
   @Test
@@ -832,17 +979,17 @@ class SbomInventoryBehaviorTest {
     Path first = mavenJar(temp, "first.jar", "org.example", "first", "1.0.0", "first");
     Path second = mavenJar(temp, "second.jar", "org.example", "second", "1.0.0", "second");
     System.setProperty("java.class.path", first.toString());
+    Class<?> firstClass = typeAt(first.toUri().toURL());
+    AtomicReference<Class<?>[]> observed = new AtomicReference<>(new Class<?>[] {firstClass});
     List<Map<String, Object>> events = new ArrayList<>();
     SbomInventory inventory =
-        inventory(
-            temp.resolve("application.cdx.json"),
-            events,
-            instrumentation(typeAt(first.toUri().toURL())));
+        inventory(temp.resolve("application.cdx.json"), events, instrumentation(observed));
     String previousLimit = System.getProperty("beacon.security.evidence.max.bytes");
     try {
       inventory.refresh();
       byte[] previous = Files.readAllBytes(inventory.output());
       System.setProperty("java.class.path", first + File.pathSeparator + second);
+      observed.set(new Class<?>[] {firstClass, typeAt(second.toUri().toURL())});
       System.setProperty("beacon.security.evidence.max.bytes", "1");
       assertThrows(IOException.class, inventory::refresh);
       assertTrue(Arrays.equals(previous, Files.readAllBytes(inventory.output())));
@@ -867,9 +1014,10 @@ class SbomInventoryBehaviorTest {
     Path secondArtifact = mavenJar(temp, "second.jar", "org.example", "second", "1.0.0", "second");
     Path output = temp.resolve("nested-output/application.cdx.json");
     System.setProperty("java.class.path", firstArtifact.toString());
+    Class<?> firstClass = typeAt(firstArtifact.toUri().toURL());
+    AtomicReference<Class<?>[]> observed = new AtomicReference<>(new Class<?>[] {firstClass});
     List<Map<String, Object>> events = new ArrayList<>();
-    SbomInventory inventory =
-        inventory(output, events, instrumentation(typeAt(firstArtifact.toUri().toURL())));
+    SbomInventory inventory = inventory(output, events, instrumentation(observed));
     Set<PosixFilePermission> writable = PosixFilePermissions.fromString("rwx------");
     Set<PosixFilePermission> readOnly = PosixFilePermissions.fromString("r-x------");
     try {
@@ -884,6 +1032,7 @@ class SbomInventoryBehaviorTest {
       assumeTrue(
           !Files.isWritable(parent), "write-failure test requires a non-root POSIX test process");
       System.setProperty("java.class.path", firstArtifact + File.pathSeparator + secondArtifact);
+      observed.set(new Class<?>[] {firstClass, typeAt(secondArtifact.toUri().toURL())});
       inventory.refresh();
       assertTrue(Arrays.equals(previous, Files.readAllBytes(output)));
       assertThat(events).hasSize(2);
@@ -1299,10 +1448,9 @@ class SbomInventoryBehaviorTest {
       inventory.refresh();
       inventory.refresh();
 
-      assertThat(events).hasSize(3);
+      assertThat(events).hasSize(2);
       assertThat((List<?>) events.get(1).get("dependencies")).hasSize(2);
-      assertThat(events.get(2).get("dependencies")).isEqualTo(events.get(1).get("dependencies"));
-      assertThat(events.get(2).get("observed_at")).isNotEqualTo(events.get(1).get("observed_at"));
+      assertThat(inventory.health()).containsEntry("status", "ok");
     }
   }
 
@@ -1536,7 +1684,7 @@ class SbomInventoryBehaviorTest {
                 "event_name", "beacon.security.sbom.inventory",
                 "started_at", "2026-10-27T09:00:00.000Z",
                 "uptime_ms", 123456L),
-            records);
+            DependencyInventory.dependencies(records));
     assertTrue(parts.size() > 1);
     List<Object> dependencies = new ArrayList<>();
     for (int i = 0; i < parts.size(); i++) {
@@ -1574,14 +1722,15 @@ class SbomInventoryBehaviorTest {
             "started_at", "2026-10-27T08:00:00.000Z",
             "uptime_ms", 3600000L);
     System.setProperty("beacon.security.evidence.max.bytes", "65536");
-    List<Map<String, Object>> whole = DependencyInventory.events(event, records);
+    List<Map<String, Object>> rows = DependencyInventory.dependencies(records);
+    List<Map<String, Object>> whole = DependencyInventory.events(event, rows);
     assertThat(whole).hasSize(1);
     Map<String, Object> snapshot = whole.get(0);
     // Match EvidenceExporter: budget final UTF-8 Body bytes after metadata moves.
     int maximum = SecurityLogRecord.encodeBody(json, snapshot).length - 1;
     System.setProperty("beacon.security.evidence.max.bytes", String.valueOf(maximum));
 
-    List<Map<String, Object>> parts = DependencyInventory.events(event, records);
+    List<Map<String, Object>> parts = DependencyInventory.events(event, rows);
 
     assertThat(parts).hasSizeGreaterThan(1);
     List<Object> dependencies = new ArrayList<>();
@@ -1674,7 +1823,10 @@ class SbomInventoryBehaviorTest {
               // The former cache TTL expires before the next collection. A reparse would fail.
               System.setProperty("beacon.security.sbom.max.entries", "1");
               received.countDown();
-            });
+              return true;
+            },
+            emptyMap(),
+            flatSbomConfig("resend-interval-seconds", "1"));
     try {
       inventory.start();
       assertThat(received.await(5, SECONDS)).isTrue();
@@ -1722,6 +1874,16 @@ class SbomInventoryBehaviorTest {
     } finally {
       inventory.close();
     }
+  }
+
+  private static DeclarativeConfigProperties flatSbomConfig(String key, String value) {
+    return DeclarativeConfigBridge.createInstrumentationConfig(
+            DefaultConfigProperties.createFromMap(
+                singletonMap("otel.instrumentation.beacon-security.sbom." + key, value)))
+        .getInstrumentationConfig()
+        .get("java")
+        .get("beacon_security")
+        .get("sbom");
   }
 
   private static SbomInventory inventory(

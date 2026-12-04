@@ -4,6 +4,14 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Unreleased
 
+- Reduce repeated runtime dependency inventory logs. Collect every 300 seconds by default and send
+  complete snapshots for the first valid list, changes, and unchanged lists after the configurable
+  `otel.instrumentation.beacon-security.sbom.resend-interval-seconds` interval (default
+  1,800 seconds). Consumers should account for the resend interval when assessing inventory
+  freshness.
+- Write compact local CycloneDX JSON. The optional `package` mode omits component locations
+  and repeated lifecycle properties while retaining component metadata and dependency edges.
+
 ## Version 1.5.2 (2026-12-03)
 
 ### Added

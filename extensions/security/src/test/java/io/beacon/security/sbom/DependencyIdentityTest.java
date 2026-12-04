@@ -11,8 +11,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.argumentSet;
 
 import java.io.IOException;
-import java.util.List;
-import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -47,14 +45,9 @@ class DependencyIdentityTest {
         new Component("tmall", "com.xq.tmall", "1.0-SNAPSHOT", null, "maven-metadata");
     application.loaded = true;
 
-    List<Map<String, Object>> events =
-        DependencyInventory.events(
-            map("event_name", "beacon.security.sbom.inventory"),
-            asList(generated.json(), application.json()));
-
     assertThat(generated.json()).containsEntry("type", "application");
-    assertThat(events.get(0).get("dependencies"))
-        .isEqualTo(asList(DependencyInventory.dependency(application.json())));
+    assertThat(DependencyInventory.dependencies(asList(generated.json(), application.json())))
+        .containsExactly(DependencyInventory.dependency(application.json()));
   }
 
   @Test
@@ -66,22 +59,15 @@ class DependencyIdentityTest {
     first.loaded = true;
     second.loaded = true;
 
-    List<Map<String, Object>> events =
-        DependencyInventory.events(
-            map("event_name", "beacon.security.sbom.inventory"),
-            asList(first.json(), second.json()));
-
-    assertThat(events).hasSize(1);
-    assertThat(events.get(0).get("dependencies"))
-        .isEqualTo(
-            asList(
-                map(
-                    "name",
-                    "org.example:library-a",
-                    "version",
-                    "1.0.0",
-                    "hash",
-                    "b783176a5feb4aafd51a712235824a9c")));
+    assertThat(DependencyInventory.dependencies(asList(first.json(), second.json())))
+        .containsExactly(
+            map(
+                "name",
+                "org.example:library-a",
+                "version",
+                "1.0.0",
+                "hash",
+                "b783176a5feb4aafd51a712235824a9c"));
     assertThat(DependencyInventory.dependency(first.json()))
         .containsOnlyKeys("name", "version", "hash");
   }

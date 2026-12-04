@@ -116,13 +116,15 @@ to `runtime_id` should use that UUID as the runtime object key and display name,
 application-ID prefix. Previously stored objects are not renamed by an Agent upgrade.
 
 Production output is limited to `beacon.security.finding` (`source=beacon_security`) and
-`beacon.security.sbom.inventory` (`source=beacon_security_sbom`). Inventory is collected and sent
-every 300 seconds by default, even when unchanged. It contains dependencies and minimal identity,
+`beacon.security.sbom.inventory` (`source=beacon_security_sbom`). Inventory is collected every
+300 seconds by default. The first valid list and each change are sent as complete snapshots.
+An unchanged list is resent on the first successful collection after the 1,800-second resend
+interval. It contains dependencies and minimal identity,
 time, and schema fields, plus `started_at` (JVM process start time in ISO 8601 UTC) and
 `uptime_ms` (JVM uptime in milliseconds at collection start). Both come from RuntimeMXBean;
 they are not framework readiness time or a live counter on historical logs. There are no collection
-status/error fields. Failed collections emit no event; the next successful collection replaces the
-previous inventory. Independent health, summary, diagnostic, dropped-record, and truncated-record
+status/error fields. Failed collections emit no event; consumers retain the last complete snapshot.
+Independent health, summary, diagnostic, dropped-record, and truncated-record
 events are removed. SBOM IDs, revisions, release IDs, and history are removed.
 
 Only large inventories include `part_index` and `part_count`. Collect all parts for the same
@@ -151,11 +153,17 @@ complete v2 JSON. Validate current wire Body with the
 | --- | --- | --- | --- |
 | `beacon.security.enabled` | `BEACON_SECURITY_ENABLED` | `false` | Enable runtime observation and Security lifecycle. |
 | `beacon.security.sbom.enabled` | `BEACON_SECURITY_SBOM_ENABLED` | `true` | Collect runtime SBOM while Security is enabled. |
-| `beacon.security.sbom.refresh.seconds` | `BEACON_SECURITY_SBOM_REFRESH_SECONDS` | `300` | Delay between completed dependency collections; each collection is exported. |
+| `beacon.security.sbom.refresh.seconds` | `BEACON_SECURITY_SBOM_REFRESH_SECONDS` | `300` | Delay between completed dependency collections. |
+| `otel.instrumentation.beacon-security.sbom.resend-interval-seconds` | `OTEL_INSTRUMENTATION_BEACON_SECURITY_SBOM_RESEND_INTERVAL_SECONDS` | `1800` | Minimum interval between equivalent snapshots. Use the collection interval to send every successful collection. |
+| `otel.instrumentation.beacon-security.sbom.local-output-mode` | `OTEL_INSTRUMENTATION_BEACON_SECURITY_SBOM_LOCAL_OUTPUT_MODE` | `full` | Select `full` or `package` when writing the local CycloneDX document. |
 | `beacon.security.export.no-evidence.enabled` | `BEACON_SECURITY_EXPORT_NO_EVIDENCE_ENABLED` | `false` | Include findings classified as `no_evidence` in OTel Logs and evidence JSONL. |
 | `beacon.security.local-output.enabled` | `BEACON_SECURITY_LOCAL_OUTPUT_ENABLED` | `false` | Write process-local diagnostic snapshots. |
 | `beacon.security.output` | `BEACON_SECURITY_OUTPUT` | `./beacon-security-output/<instance-id>` | Diagnostic snapshot directory. |
 | `beacon.security.evidence.file` | `BEACON_SECURITY_EVIDENCE_FILE` | unset | Optional JSONL evidence file for diagnostics. |
+
+For OpenTelemetry declarative configuration, set the two new options under
+`instrumentation/development.java.beacon_security.sbom` using
+`resend_interval_seconds` and `local_output_mode`.
 
 Production SBOM collection resolves only the artifact locations observed from loaded classes.
 For nested locations it follows the exact ZIP entry chain instead of scanning every library in the
@@ -190,12 +198,21 @@ internally. Local diagnostic output still scans the full classpath and supported
 nested libraries, with content hashes, licenses, and embedded SBOM metadata.
 
 Successfully parsed metadata is reused while the outer file's size, modification time, and file key
-are unchanged. Every collection still rebuilds the currently loaded list and exports a complete
-snapshot, including when unchanged or empty after a previous nonempty snapshot. Before the first
-dependency is observed, collection retries every second without publishing an empty startup list;
-the normal refresh interval starts after the first nonempty inventory. New origins and changed files are parsed; failures
-are retried on the next collection. `beacon.security.sbom.cache.seconds` is no longer used to expire
+are unchanged. Every collection rebuilds the currently loaded list. An empty list after a nonempty
+snapshot is a change. If any part is rejected by the Agent export queue, the next successful
+collection can retry the current list. Queue admission does not confirm receipt by the backend.
+Consumers should allow for the resend interval and collection delay before treating a snapshot
+as stale.
+Before the first dependency is observed, collection retries every second without publishing an empty
+startup list. The normal refresh interval starts after the first nonempty inventory. New origins
+and changed files are parsed, and failed scans are retried on the next collection.
+`beacon.security.sbom.cache.seconds` is no longer used to expire
 successful parses. File attributes are a cache invalidation check, not a content-integrity check.
+
+Both local modes write compact `application.cdx.json`. The default `full` mode retains
+component locations and diagnostic properties. The `package` mode omits component occurrence
+paths and the repeated current lifecycle property. It retains component IDs, PURLs, recorded
+hashes and licenses, dependency edges, runtime observation markers, and completeness information.
 
 Selected nested JARs are copied to bounded temporary files under the JVM temporary directory
 (`java.io.tmpdir`); the files are deleted after scanning, including when scanning fails. This directory

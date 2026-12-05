@@ -20,8 +20,6 @@ final class DatakitProfilingTags {
   private static final AttributeKey<String> serviceNameKey = stringKey("service.name");
   private static final AttributeKey<String> deploymentEnvironmentNameKey =
       stringKey("deployment.environment.name");
-  private static final AttributeKey<String> deploymentEnvironmentKey =
-      stringKey("deployment.environment");
   private static final AttributeKey<String> serviceVersionKey = stringKey("service.version");
   private static final AttributeKey<String> hostNameKey = stringKey("host.name");
   private static final AttributeKey<Long> processPidKey = longKey("process.pid");
@@ -34,14 +32,12 @@ final class DatakitProfilingTags {
 
   static Map<String, String> create(Resource resource) {
     Map<String, String> tags = new LinkedHashMap<>();
-    putIfPresent(tags, "service", resource.getAttribute(serviceNameKey));
+    putIfPresent(tags, serviceNameKey.getKey(), resource.getAttribute(serviceNameKey));
     putIfPresent(
         tags,
-        "env",
-        firstNonEmpty(
-            resource.getAttribute(deploymentEnvironmentNameKey),
-            resource.getAttribute(deploymentEnvironmentKey)));
-    putIfPresent(tags, "version", resource.getAttribute(serviceVersionKey));
+        deploymentEnvironmentNameKey.getKey(),
+        resource.getAttribute(deploymentEnvironmentNameKey));
+    putIfPresent(tags, serviceVersionKey.getKey(), resource.getAttribute(serviceVersionKey));
     putIfPresent(tags, "host", resource.getAttribute(hostNameKey));
     putIfPresent(tags, "process_id", processId(resource));
     tags.put("language", "jvm");

@@ -4,6 +4,10 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Unreleased
 
+- **Breaking:** HTTP Profiling uploads now emit `service.name`, `deployment.environment.name`, and
+  `service.version` in place of `service`, `env`, and `version`. Before upgrading, verify that
+  your receiver accepts the standard keys and set `deployment.environment.name` for environment
+  grouping.
 - Reduce repeated runtime dependency inventory logs. Collect every 300 seconds by default and send
   complete snapshots for the first valid list, changes, and unchanged lists after the configurable
   `otel.instrumentation.beacon-security.sbom.resend-interval-seconds` interval (default

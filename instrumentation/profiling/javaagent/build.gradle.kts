@@ -58,10 +58,9 @@ tasks {
       "http://127.0.0.1:$profilingHttpTestPort/profiling/v1/input"
     )
     systemProperty("otel.service.name", "profiling-test-service")
-    systemProperty("otel.service.version", "1.2.3")
     systemProperty(
       "otel.resource.attributes",
-      "deployment.environment.name=prod,host.name=profiling-host"
+      "deployment.environment.name=prod,deployment.environment=legacy,service.version=1.2.3,host.name=profiling-host"
     )
     systemProperty("profiling.http.test.port", profilingHttpTestPort.toString())
   }

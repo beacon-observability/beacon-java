@@ -43,7 +43,7 @@ Beacon uses an independent product version and artifact identity. The [packaging
    Provenance records both the release commit and original build commit plus their identical Git
    tree. The unchanged SPDX document identifies the original build commit.
 5. If the product version, Manifest, or any artifact content changes, rebuild and validate again. A public release candidate whose content differs from the stable release cannot simply be renamed as the same artifact.
-6. Link user documentation and the support scope to the version. For the first release or when entry points or support status change, update the [Beacon product repository](https://github.com/beacon-observability/beacon). Cross-repository registration is not required for every patch release.
+6. Link user documentation and the support scope to the version. After publication, submit user-facing installation and support updates to [Beacon Docs](https://github.com/beacon-observability/docs).
 
 The publish job is bound to the `beacon-release` GitHub Environment. Repository administrators
 must keep required reviewers configured there; changing the workflow file alone must not be used to

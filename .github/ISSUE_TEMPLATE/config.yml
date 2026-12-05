@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Beacon product and language repositories
-    url: https://github.com/beacon-observability/beacon
+    url: https://beacon-observability.github.io/docs/
     about: Use this repository's issue templates for Beacon Java bugs and feature requests.

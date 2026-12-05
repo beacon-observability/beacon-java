@@ -1,6 +1,6 @@
 # Beacon Java Development Guide
 
-This repository maintains the complete OpenTelemetry Java Instrumentation source tree together with Beacon enhancements. The main product entry point is [beacon-observability/beacon](https://github.com/beacon-observability/beacon).
+This repository maintains the complete OpenTelemetry Java Instrumentation source tree together with Beacon enhancements. See [Beacon Docs](https://beacon-observability.github.io/docs/) for the product overview and user guides.
 
 ## Repository layout
 

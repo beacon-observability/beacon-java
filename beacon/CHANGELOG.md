@@ -4,6 +4,10 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Unreleased
 
+- Reuse the complete Agent's isolated OkHttp engine for Security HTTP/gRPC delivery. Remove
+  duplicate networking/native dependencies while retaining TLS/mTLS, gzip, bounded retries,
+  cancellation and Java 8/17/21 compatibility.
+
 - **Breaking:** Send Security findings and runtime SBOM using dedicated `beacon.security.v1`
   HTTP/protobuf or gRPC, independently of OTel Logs. Configure `beacon.security.exporter.mode`
   and its endpoint and use a compatible receiver; OTLP Logs settings no longer enable Security

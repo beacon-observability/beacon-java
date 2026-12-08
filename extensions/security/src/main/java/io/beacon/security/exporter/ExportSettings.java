@@ -31,7 +31,12 @@ final class ExportSettings {
               "content-encoding",
               "content-length",
               "host",
-              "user-agent"));
+              "user-agent",
+              "grpc-timeout",
+              "grpc-encoding",
+              "grpc-accept-encoding",
+              "te",
+              "connection"));
   final boolean sbom;
   final String mode;
   final URI endpoint;

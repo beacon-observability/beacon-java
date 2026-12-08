@@ -34,6 +34,7 @@ import io.grpc.Status;
 import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.netty.shaded.io.netty.handler.ssl.ClientAuth;
+import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.OpenTelemetry;
@@ -108,15 +109,21 @@ class WireTransportTest {
 
   @ParameterizedTest
   @CsvSource({
-    "http, none, false",
-    "http, gzip, false",
-    "http, gzip, true",
-    "grpc, none, false",
-    "grpc, gzip, false",
-    "grpc, gzip, true"
+    "http, none, plain",
+    "http, gzip, plain",
+    "http, gzip, ec",
+    "http, none, rsa",
+    "http, gzip, server",
+    "grpc, none, plain",
+    "grpc, gzip, plain",
+    "grpc, gzip, ec",
+    "grpc, none, rsa",
+    "grpc, gzip, server"
   })
-  void usesRealSignalRoutesAndMessagesWithLogsDisabled(String mode, String compression, boolean tls)
-      throws Exception {
+  void usesRealSignalRoutesAndMessagesWithLogsDisabled(
+      String mode, String compression, String tlsMode) throws Exception {
+    boolean tls = !tlsMode.equals("plain");
+    boolean mutual = tls && !tlsMode.equals("server");
     System.setProperty("beacon.security.exporter.mode", mode);
     System.setProperty("beacon.security.exporter.timeout_ms", "5000");
     System.setProperty("beacon.security.exporter.compression", compression);
@@ -153,8 +160,12 @@ class WireTransportTest {
             .addSubjectAlternativeName("localhost")
             .signedBy(ca)
             .build();
-    HeldCertificate clientCertificate =
-        new HeldCertificate.Builder().commonName("producer").signedBy(ca).build();
+    HeldCertificate.Builder clientBuilder =
+        new HeldCertificate.Builder().commonName("producer").signedBy(ca);
+    if (tlsMode.equals("rsa")) {
+      clientBuilder.rsa2048();
+    }
+    HeldCertificate clientCertificate = clientBuilder.build();
     Path caFile = directory.resolve("ca.pem");
     Path certFile = directory.resolve("client.pem");
     Path keyFile = directory.resolve("client-key.pem");
@@ -164,8 +175,10 @@ class WireTransportTest {
     Files.write(keyFile, clientCertificate.privateKeyPkcs8Pem().getBytes(UTF_8));
     if (tls) {
       System.setProperty("beacon.security.exporter.tls.ca_file", caFile.toString());
-      System.setProperty("beacon.security.exporter.tls.cert_file", certFile.toString());
-      System.setProperty("beacon.security.exporter.tls.key_file", keyFile.toString());
+      if (mutual) {
+        System.setProperty("beacon.security.exporter.tls.cert_file", certFile.toString());
+        System.setProperty("beacon.security.exporter.tls.key_file", keyFile.toString());
+      }
     }
     MockWebServer http = new MockWebServer();
     Server grpc = null;
@@ -178,7 +191,9 @@ class WireTransportTest {
                   .addTrustedCertificate(ca.certificate())
                   .build();
           http.useHttps(certificates.sslSocketFactory(), false);
-          http.requireClientAuth();
+          if (mutual) {
+            http.requireClientAuth();
+          }
         }
         http.setDispatcher(
             new Dispatcher() {
@@ -222,7 +237,7 @@ class WireTransportTest {
           builder.sslContext(
               GrpcSslContexts.forServer(serverCert.toFile(), serverKey.toFile())
                   .trustManager(caFile.toFile())
-                  .clientAuth(ClientAuth.REQUIRE)
+                  .clientAuth(mutual ? ClientAuth.REQUIRE : ClientAuth.NONE)
                   .build());
         }
         SecurityExportServiceGrpc.SecurityExportServiceImplBase service =
@@ -230,6 +245,11 @@ class WireTransportTest {
               @Override
               public void exportFindings(
                   ExportFindingsRequest request, StreamObserver<ExportFindingsResponse> response) {
+                assertThat(io.grpc.Context.current().getDeadline()).isNotNull();
+                if (compression.equals("gzip")) {
+                  ((ServerCallStreamObserver<ExportFindingsResponse>) response)
+                      .setCompression("gzip");
+                }
                 request.getFindingsList().forEach(WireMapper::validate);
                 received.add(request);
                 response.onNext(ExportFindingsResponse.getDefaultInstance());
@@ -656,7 +676,16 @@ class WireTransportTest {
   void headersPreservePlusAndEncodedCommasAndRejectUnsafeOverrides() {
     assertThat(ExportSettings.headers("AUTHORIZATION=Bearer%20a+b%2Cc=1"))
         .containsEntry("authorization", "Bearer a+b,c=1");
-    for (String value : asList("authorization=x%0D%0Ay", "Host=x", "accept=x", "bad", "x=y,")) {
+    for (String value :
+        asList(
+            "authorization=x%0D%0Ay",
+            "Host=x",
+            "accept=x",
+            "grpc-timeout=1n",
+            "grpc-encoding=snappy",
+            "te=x",
+            "bad",
+            "x=y,")) {
       assertThatThrownBy(() -> ExportSettings.headers(value))
           .isInstanceOf(IllegalArgumentException.class);
     }

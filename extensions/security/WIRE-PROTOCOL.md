@@ -6,6 +6,22 @@ The immutable spec commit and compiler/runtime versions are recorded in
 normative documents and shared vectors are vendored in [`beacon/security-spec`](../../beacon/security-spec).
 Fingerprint v1 and retained local diagnostic formats remain unchanged.
 
+## Agent transport reuse
+
+Security uses the complete Agent's pinned OkHttp engine (5.5.1) through its public API and
+isolated Agent class loader. It does not bundle another OkHttp/Kotlin stack, grpc-java, Netty
+or native TLS libraries. Each signal owns its client, connection pool and cancellation lifecycle;
+closing Security does not close the SDK's Trace, Logs or Metrics senders. Application-provided
+OkHttp versions are not used by the embedded extension.
+
+The SDK's generic Sender SPI was evaluated. Its HTTP response omits Content-Type and Retry-After,
+and it does not expose redirect controls or individual call cancellation. Its gRPC response
+abstraction also hides framing/truncation checks. Security therefore retains a small unary
+HTTP/2 protocol adapter on the shared engine, preserving those checks, bounded responses,
+absolute deadlines, gzip, retries and partial-success semantics. TLS/mTLS uses signal-local
+JDK trust/key managers (PEM certificate chains and RSA/EC PKCS#8 keys), without modifying global
+SSL settings. Java 8, 17 and 21 remain supported.
+
 ## Migration and configuration
 
 Older releases send Security JSON through OTLP Logs. Upgrading requires a compatible receiver
@@ -87,8 +103,9 @@ node beacon/scripts/check-security-spec.cjs
 node beacon/scripts/security-smoke.cjs <agent.jar> <fixture.jar>
 ```
 
-Pinned Gradle tools generate Java messages and gRPC stubs; no runtime compiler or sibling SDK
-checkout is required. `verifySecuritySpec` rejects vendored source/vector drift before generation.
+Pinned Gradle tools generate production Java messages and test-only gRPC server stubs; no runtime
+compiler or sibling SDK checkout is required. The recorded grpc.version pins that test toolchain,
+not a bundled grpc-java runtime. `verifySecuritySpec` rejects vendored source/vector drift before generation.
 Tests consume shared request bytes, hashes/invalid inputs, partial-success cases and receiver
 scenarios, plus real HTTP/gRPC servers, gzip, CA/mTLS, deadlines and shutdown. The packaged-agent
 HTTP smoke uses Logs disabled and compares semantic fields to retained local evidence. Its

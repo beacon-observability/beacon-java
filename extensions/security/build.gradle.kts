@@ -39,6 +39,7 @@ val securityWireProfile = securitySpec.getProperty("wireProfile")
 val protocVersion = securitySpec.getProperty("protocVersion")
 val grpcVersion = securitySpec.getProperty("grpcVersion")
 val protobufRuntimeVersion = securitySpec.getProperty("protobufRuntimeVersion")
+val agentOkHttpVersion = "5.5.1"
 
 dependencies {
   compileOnly(project(":javaagent-extension-api"))
@@ -49,11 +50,8 @@ dependencies {
 
   implementation("com.fasterxml.jackson.core:jackson-databind")
   implementation("com.google.protobuf:protobuf-java:$protobufRuntimeVersion")
-  implementation("io.grpc:grpc-protobuf:$grpcVersion")
-  implementation("io.grpc:grpc-stub:$grpcVersion")
-  implementation("io.grpc:grpc-netty-shaded:$grpcVersion")
-  implementation("com.squareup.okhttp3:okhttp:4.12.0")
-  implementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
+  // The pinned complete Agent already provides this engine in its isolated loader.
+  compileOnly("com.squareup.okhttp3:okhttp-jvm:$agentOkHttpVersion")
   compileOnly("javax.annotation:javax.annotation-api:1.3.2")
 
   testImplementation("io.opentelemetry:opentelemetry-api-incubator")
@@ -62,7 +60,12 @@ dependencies {
   testImplementation(project(":javaagent-extension-api"))
   testImplementation("org.junit.jupiter:junit-jupiter")
   testImplementation("com.google.protobuf:protobuf-java-util:$protobufRuntimeVersion")
-  testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+  testImplementation("com.squareup.okhttp3:okhttp-jvm:$agentOkHttpVersion")
+  testImplementation("com.squareup.okhttp3:okhttp-tls:$agentOkHttpVersion")
+  testImplementation("com.squareup.okhttp3:mockwebserver:$agentOkHttpVersion")
+  testImplementation("io.grpc:grpc-protobuf:$grpcVersion")
+  testImplementation("io.grpc:grpc-stub:$grpcVersion")
+  testImplementation("io.grpc:grpc-netty-shaded:$grpcVersion")
   testCompileOnly("com.google.code.findbugs:jsr305")
 }
 
@@ -84,23 +87,26 @@ tasks.named<ShadowJar>("shadowJar") {
   archiveFileName.set("beacon-security-extension.jar")
   relocate("com.fasterxml.jackson", "io.beacon.security.shaded.jackson")
   relocate("com.google", "io.beacon.security.shaded.google")
-  relocate("io.grpc", "io.beacon.security.shaded.grpc")
-  relocate("io.perfmark", "io.beacon.security.shaded.perfmark")
-  relocate("okhttp3", "io.beacon.security.shaded.okhttp3")
-  relocate("okio", "io.beacon.security.shaded.okio")
-  relocate("kotlin", "io.beacon.security.shaded.kotlin")
   mergeServiceFiles()
 }
 
 sourceSets {
   main { proto { srcDir(rootProject.file("beacon/security-spec/proto")) } }
-  test { resources { srcDir(rootProject.file("beacon/security-spec/test-vectors")) } }
+  test {
+    proto { srcDir(rootProject.file("beacon/security-spec/proto")) }
+    resources { srcDir(rootProject.file("beacon/security-spec/test-vectors")) }
+  }
 }
 
 protobuf {
   protoc { artifact = "com.google.protobuf:protoc:$protocVersion" }
   plugins { id("grpc") { artifact = "io.grpc:protoc-gen-grpc-java:$grpcVersion" } }
-  generateProtoTasks { all().configureEach { plugins { id("grpc") } } }
+  generateProtoTasks {
+    ofSourceSet("test").configureEach {
+      builtins { remove(getByName("java")) }
+      plugins { id("grpc") }
+    }
+  }
 }
 
 val verifySecuritySpec = tasks.register<Exec>("verifySecuritySpec") {
@@ -111,9 +117,15 @@ val verifySecuritySpec = tasks.register<Exec>("verifySecuritySpec") {
 }
 
 tasks.named("generateProto") { dependsOn(verifySecuritySpec) }
+tasks.named("generateTestProto") { dependsOn(verifySecuritySpec) }
 
 tasks.named<Checkstyle>("checkstyleMain") {
   // Fixed compiler output, regenerated from the separately verified source.
+  exclude("**/io/beacon/security/proto/v1/**")
+}
+
+tasks.named<Checkstyle>("checkstyleTest") {
+  // The same fixed compiler output, emitted only for reference-server tests.
   exclude("**/io/beacon/security/proto/v1/**")
 }
 
@@ -131,6 +143,8 @@ val generateSecurityVersionProperties =
     property("wire.profile", securityWireProfile)
     property("protoc.version", protocVersion)
     property("grpc.version", grpcVersion)
+    property("transport.engine", "agent-okhttp")
+    property("transport.okhttp.version", agentOkHttpVersion)
     property("protobuf.runtime.version", protobufRuntimeVersion)
   }
 

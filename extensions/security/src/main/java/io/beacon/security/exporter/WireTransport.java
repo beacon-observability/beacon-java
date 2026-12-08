@@ -5,62 +5,53 @@
 
 package io.beacon.security.exporter;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.Arrays.asList;
+import static java.util.Collections.singletonList;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 
+import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.Message;
 import io.beacon.security.core.Identity;
 import io.beacon.security.proto.v1.ExportFindingsRequest;
 import io.beacon.security.proto.v1.ExportFindingsResponse;
 import io.beacon.security.proto.v1.PartialSuccess;
-import io.beacon.security.proto.v1.PublishSbomRequest;
 import io.beacon.security.proto.v1.PublishSbomResponse;
-import io.beacon.security.proto.v1.SecurityExportServiceGrpc;
-import io.grpc.ManagedChannel;
-import io.grpc.Metadata;
-import io.grpc.Status;
-import io.grpc.StatusRuntimeException;
-import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
-import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
-import io.grpc.netty.shaded.io.netty.handler.ssl.SslContextBuilder;
-import io.grpc.stub.MetadataUtils;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Files;
-import java.security.cert.Certificate;
-import java.security.cert.CertificateException;
-import java.security.cert.CertificateFactory;
-import java.security.cert.X509Certificate;
-import java.time.Duration;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.ByteBuffer;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
-import java.util.Base64;
-import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import okhttp3.Call;
+import okhttp3.Headers;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
-import okhttp3.tls.HandshakeCertificates;
-import okhttp3.tls.HeldCertificate;
 
-/** A cancellable request, including connection setup and complete response consumption. */
+/** Security unary calls over the pinned Agent's existing OkHttp engine. */
 final class WireTransport implements AutoCloseable {
+  private static final int MAX_RESPONSE_BYTES = 1048576;
   private static final MediaType PROTOBUF = MediaType.get("application/x-protobuf");
+  private static final MediaType GRPC = MediaType.get("application/grpc");
   private static final String USER_AGENT = "beacon-java/" + Identity.VERSION;
+  private static final String SERVICE = "/beacon.security.v1.SecurityExportService/";
   private final ExportSettings settings;
   private final OkHttpClient http;
-  private final ManagedChannel channel;
-  private final SecurityExportServiceGrpc.SecurityExportServiceBlockingStub grpc;
+  private final boolean grpc;
   private final AtomicReference<Call> active = new AtomicReference<>();
   private volatile boolean closed;
 
@@ -70,107 +61,27 @@ final class WireTransport implements AutoCloseable {
 
   WireTransport(ExportSettings settings, OkHttpClient.Builder httpBuilder) throws IOException {
     this.settings = settings;
-    // Redirects could forward credentials or silently change the protobuf route.
+    grpc = settings.mode.equals("grpc");
+    // Own client/pool, shared engine classes. Closing Security must not close SDK exporters.
     httpBuilder.followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false);
+    if (grpc) {
+      httpBuilder.protocols(
+          settings.endpoint.getScheme().equals("http")
+              ? singletonList(Protocol.H2_PRIOR_KNOWLEDGE)
+              : asList(Protocol.HTTP_2, Protocol.HTTP_1_1));
+    }
     if (!settings.caFile.isEmpty() || !settings.certFile.isEmpty()) {
-      HandshakeCertificates.Builder certificates = new HandshakeCertificates.Builder();
-      if (settings.caFile.isEmpty()) {
-        certificates.addPlatformTrustedCertificates();
-      } else {
-        try (InputStream input = Files.newInputStream(new File(settings.caFile).toPath())) {
-          for (Certificate certificate :
-              CertificateFactory.getInstance("X.509").generateCertificates(input)) {
-            certificates.addTrustedCertificate((X509Certificate) certificate);
-          }
-        } catch (CertificateException error) {
-          throw new IOException("invalid_security_tls_configuration", error);
-        }
-      }
-      if (!settings.certFile.isEmpty()) {
-        String key = new String(Files.readAllBytes(new File(settings.keyFile).toPath()), UTF_8);
-        try (InputStream input = Files.newInputStream(new File(settings.certFile).toPath())) {
-          List<Certificate> chain =
-              new ArrayList<>(CertificateFactory.getInstance("X.509").generateCertificates(input));
-          if (chain.isEmpty()) {
-            throw new IOException("invalid_security_tls_configuration");
-          }
-          String leaf =
-              "-----BEGIN CERTIFICATE-----\n"
-                  + Base64.getMimeEncoder(64, new byte[] {'\n'})
-                      .encodeToString(chain.remove(0).getEncoded())
-                  + "\n-----END CERTIFICATE-----\n";
-          certificates.heldCertificate(
-              HeldCertificate.decode(leaf + key), chain.toArray(new X509Certificate[0]));
-        } catch (CertificateException error) {
-          throw new IOException("invalid_security_tls_configuration", error);
-        }
-      }
-      HandshakeCertificates tls = certificates.build();
-      httpBuilder.sslSocketFactory(tls.sslSocketFactory(), tls.trustManager());
+      TlsMaterial tls = new TlsMaterial(settings);
+      httpBuilder.sslSocketFactory(tls.context.getSocketFactory(), tls.trust);
     }
     http = httpBuilder.build();
-    if (settings.mode.equals("grpc")) {
-      int port =
-          settings.endpoint.getPort() < 0
-              ? (settings.endpoint.getScheme().equals("https") ? 443 : 80)
-              : settings.endpoint.getPort();
-      NettyChannelBuilder builder =
-          NettyChannelBuilder.forAddress(settings.endpoint.getHost(), port)
-              .userAgent(USER_AGENT)
-              .disableRetry()
-              .maxInboundMessageSize(1048576);
-      if (settings.endpoint.getScheme().equals("https")) {
-        SslContextBuilder tls = GrpcSslContexts.forClient();
-        if (!settings.caFile.isEmpty()) {
-          tls.trustManager(new File(settings.caFile));
-        }
-        if (!settings.certFile.isEmpty()) {
-          tls.keyManager(new File(settings.certFile), new File(settings.keyFile));
-        }
-        builder.sslContext(tls.build());
-      } else {
-        builder.usePlaintext();
-      }
-      channel = builder.build();
-      Metadata metadata = new Metadata();
-      settings.headers.forEach(
-          (key, value) ->
-              metadata.put(Metadata.Key.of(key, Metadata.ASCII_STRING_MARSHALLER), value));
-      SecurityExportServiceGrpc.SecurityExportServiceBlockingStub stub =
-          SecurityExportServiceGrpc.newBlockingStub(channel)
-              .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata));
-      grpc = settings.gzip ? stub.withCompression("gzip") : stub;
-    } else {
-      channel = null;
-      grpc = null;
-    }
   }
 
   Result send(Message request, long deadline) throws IOException {
     long attemptDeadline =
         Math.min(deadline, System.nanoTime() + MILLISECONDS.toNanos(settings.timeoutMillis));
-    long remaining = attemptDeadline - System.nanoTime();
-    if (closed || remaining <= 0) {
+    if (closed || System.nanoTime() >= attemptDeadline) {
       return Result.failure(false, false, 0);
-    }
-    if (grpc != null) {
-      try {
-        SecurityExportServiceGrpc.SecurityExportServiceBlockingStub stub =
-            grpc.withDeadlineAfter(Duration.ofNanos(remaining));
-        PartialSuccess partial =
-            request instanceof ExportFindingsRequest
-                ? stub.exportFindings((ExportFindingsRequest) request).getPartialSuccess()
-                : stub.publishSbom((PublishSbomRequest) request).getPartialSuccess();
-        return Result.success(partial, 0);
-      } catch (StatusRuntimeException error) {
-        Status.Code code = error.getStatus().getCode();
-        return Result.failure(
-            code == Status.Code.UNAVAILABLE
-                || code == Status.Code.RESOURCE_EXHAUSTED
-                || code == Status.Code.DEADLINE_EXCEEDED,
-            code == Status.Code.RESOURCE_EXHAUSTED && isMessageSizeLimit(error),
-            0);
-      }
     }
     byte[] bytes = request.toByteArray();
     if (settings.gzip) {
@@ -180,17 +91,38 @@ final class WireTransport implements AutoCloseable {
       }
       bytes = output.toByteArray();
     }
+    URI endpoint = settings.endpoint;
+    if (grpc) {
+      endpoint =
+          endpoint.resolve(
+              SERVICE
+                  + (request instanceof ExportFindingsRequest ? "ExportFindings" : "PublishSbom"));
+      ByteArrayOutputStream framed = new ByteArrayOutputStream(bytes.length + 5);
+      DataOutputStream output = new DataOutputStream(framed);
+      output.writeByte(settings.gzip ? 1 : 0);
+      output.writeInt(bytes.length);
+      output.write(bytes);
+      bytes = framed.toByteArray();
+    }
     Request.Builder builder =
         new Request.Builder()
-            .url(settings.endpoint.toString())
+            .url(endpoint.toString())
             .header("User-Agent", USER_AGENT)
-            .header("Accept", PROTOBUF.toString())
-            .post(RequestBody.create(bytes, PROTOBUF));
+            .post(RequestBody.create(bytes, grpc ? GRPC : PROTOBUF));
     for (Map.Entry<String, String> header : settings.headers.entrySet()) {
       builder.header(header.getKey(), header.getValue());
     }
-    if (settings.gzip) {
-      builder.header("Content-Encoding", "gzip");
+    if (grpc) {
+      builder.header("te", "trailers").header("grpc-accept-encoding", "identity,gzip");
+      builder.header("grpc-timeout", grpcTimeout(Math.max(1, attemptDeadline - System.nanoTime())));
+      if (settings.gzip) {
+        builder.header("grpc-encoding", "gzip");
+      }
+    } else {
+      builder.header("Accept", PROTOBUF.toString());
+      if (settings.gzip) {
+        builder.header("Content-Encoding", "gzip");
+      }
     }
     Call call = http.newCall(builder.build());
     call.timeout().deadlineNanoTime(attemptDeadline);
@@ -199,48 +131,135 @@ final class WireTransport implements AutoCloseable {
       call.cancel();
     }
     try (Response response = call.execute()) {
-      long hint = retryAfter(response.header("Retry-After"));
-      if (response.code() < 200 || response.code() >= 300) {
-        return Result.failure(
-            response.code() == 429 || response.code() == 503 || response.code() == 413,
-            response.code() == 413,
-            hint);
-      }
-      String type = response.header("Content-Type", "").split(";", 2)[0].trim();
-      if (!type.equalsIgnoreCase("application/x-protobuf")) {
-        return Result.failure(false, false, 0);
-      }
-      byte[] body = readBounded(response.body());
-      return Result.success(
-          settings.sbom
-              ? PublishSbomResponse.parseFrom(body).getPartialSuccess()
-              : ExportFindingsResponse.parseFrom(body).getPartialSuccess(),
-          hint);
+      return grpc ? grpcResponse(response) : httpResponse(response);
     } finally {
       active.compareAndSet(call, null);
     }
   }
 
-  private static boolean isMessageSizeLimit(StatusRuntimeException error) {
-    // RESOURCE_EXHAUSTED also means quota/rate limiting. Only the pinned gRPC
-    // deframer's explicit size error identifies a batch that should be split;
-    // unknown reasons retain bounded backoff retries, including single events.
-    String description = error.getStatus().getDescription();
-    return description != null
-        && description.matches("gRPC message exceeds maximum size [0-9]+: [0-9]+");
+  private Result httpResponse(Response response) throws IOException {
+    long hint = retryAfter(response.header("Retry-After"));
+    if (response.code() < 200 || response.code() >= 300) {
+      return Result.failure(
+          response.code() == 429 || response.code() == 503 || response.code() == 413,
+          response.code() == 413,
+          hint);
+    }
+    if (!contentType(response).equals("application/x-protobuf")) {
+      throw invalidResponse();
+    }
+    return accepted(readBounded(response.body(), MAX_RESPONSE_BYTES), hint);
   }
 
-  private static byte[] readBounded(ResponseBody body) throws IOException {
-    if (body == null) {
-      return new byte[0];
+  private Result grpcResponse(Response response) throws IOException {
+    if (response.code() != 200) {
+      return Result.failure(
+          response.code() == 429
+              || response.code() == 502
+              || response.code() == 503
+              || response.code() == 504,
+          false,
+          0);
     }
+    if ((response.protocol() != Protocol.HTTP_2
+            && response.protocol() != Protocol.H2_PRIOR_KNOWLEDGE)
+        || !(contentType(response).equals("application/grpc")
+            || contentType(response).equals("application/grpc+proto"))) {
+      throw invalidResponse();
+    }
+    // Consume completely before consulting trailers. Unlike the generic SDK Sender SPI,
+    // this retains framing, response headers, and truncation errors needed by Security.
+    byte[] frame = readBounded(response.body(), MAX_RESPONSE_BYTES + 5);
+    Headers trailers = response.trailers();
+    String status = trailers.get("grpc-status");
+    String description = trailers.get("grpc-message");
+    if (status == null) {
+      status = response.header("grpc-status");
+      description = response.header("grpc-message");
+    }
+    if (status == null || !status.matches("(?:[0-9]|1[0-6])")) {
+      throw invalidResponse();
+    }
+    int code = Integer.parseInt(status);
+    if (code != 0) {
+      return Result.failure(
+          code == 8 || code == 14 || code == 4, code == 8 && messageSizeLimit(description), 0);
+    }
+    if (frame.length < 5) {
+      throw invalidResponse();
+    }
+    long length = ByteBuffer.wrap(frame, 1, 4).getInt() & 0xffffffffL;
+    if (length != frame.length - 5L || (frame[0] != 0 && frame[0] != 1)) {
+      throw invalidResponse();
+    }
+    try {
+      InputStream input = new ByteArrayInputStream(frame, 5, frame.length - 5);
+      if (frame[0] == 1) {
+        if (!"gzip".equals(response.header("grpc-encoding"))) {
+          throw invalidResponse();
+        }
+        input = new GZIPInputStream(input);
+      }
+      try (InputStream payload = input) {
+        return accepted(readBounded(payload, MAX_RESPONSE_BYTES), 0);
+      }
+    } catch (IOException malformedPayload) {
+      // The complete network body is already in memory: a gzip/parse failure is permanent.
+      throw new InvalidProtocolBufferException(malformedPayload);
+    }
+  }
+
+  private Result accepted(byte[] bytes, long hint) throws InvalidProtocolBufferException {
+    return Result.success(
+        settings.sbom
+            ? PublishSbomResponse.parseFrom(bytes).getPartialSuccess()
+            : ExportFindingsResponse.parseFrom(bytes).getPartialSuccess(),
+        hint);
+  }
+
+  private static String contentType(Response response) {
+    return response.header("Content-Type", "").split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+  }
+
+  private static boolean messageSizeLimit(String description) throws IOException {
+    if (description == null) {
+      return false;
+    }
+    try {
+      return URLDecoder.decode(description.replace("+", "%2B"), "UTF-8")
+          .matches("gRPC message exceeds maximum size [0-9]+: [0-9]+");
+    } catch (IllegalArgumentException malformed) {
+      return false;
+    }
+  }
+
+  private static String grpcTimeout(long nanos) {
+    long[] units = {1, 1000, 1000000, 1000000000};
+    String[] suffixes = {"n", "u", "m", "S"};
+    for (int index = 0; index < units.length; index++) {
+      long value = nanos / units[index] + (nanos % units[index] == 0 ? 0 : 1);
+      if (value < 100000000) {
+        return value + suffixes[index];
+      }
+    }
+    throw new IllegalArgumentException("invalid_security_timeout");
+  }
+
+  private static InvalidProtocolBufferException invalidResponse() {
+    return new InvalidProtocolBufferException("invalid_security_response");
+  }
+
+  private static byte[] readBounded(ResponseBody body, int limit) throws IOException {
+    return body == null ? new byte[0] : readBounded(body.byteStream(), limit);
+  }
+
+  private static byte[] readBounded(InputStream input, int limit) throws IOException {
     ByteArrayOutputStream output = new ByteArrayOutputStream();
-    InputStream input = body.byteStream();
     byte[] buffer = new byte[4096];
     int count;
     while ((count = input.read(buffer)) != -1) {
-      if (output.size() + count > 1048576) {
-        throw new IOException("security_response_too_large");
+      if (output.size() + count > limit) {
+        throw invalidResponse();
       }
       output.write(buffer, 0, count);
     }
@@ -273,9 +292,6 @@ final class WireTransport implements AutoCloseable {
     Call call = active.get();
     if (call != null) {
       call.cancel();
-    }
-    if (channel != null) {
-      channel.shutdownNow();
     }
     http.dispatcher().cancelAll();
     http.dispatcher().executorService().shutdown();

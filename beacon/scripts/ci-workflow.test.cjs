@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const assert = require('node:assert/strict');
-const { readFileSync, readdirSync, statSync, mkdtempSync, writeFileSync, rmSync } = require('node:fs');
+const { readFileSync, readdirSync, statSync, mkdtempSync, writeFileSync, rmSync, mkdirSync, copyFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { tmpdir } = require('node:os');
 const { spawnSync } = require('node:child_process');
@@ -256,10 +256,14 @@ test('test discovery and execution retain the Java 8 compiler alongside every te
   assert(job.indexOf('id: test-java') < job.indexOf('java-version-file: .java-version'));
   assert.match(job, /COMPILER_JAVA8_PATH: \$\{\{ steps\.compiler-java8\.outputs\.path \}\}/);
   const runStep = steps.find((step) => step.includes('name: Run upstream test partition'));
+  assert.match(runStep, /node beacon\/scripts\/gradle-dependency-retry\.cjs "\$\{tasks\[@\]\}"/);
   const script = runStep.split('        run: |\n')[1].replace(/^          /gm, '');
   for (const version of ['8', '17', '21']) {
     const dir = mkdtempSync(resolve(tmpdir(), 'beacon-ci-toolchains-'));
     try {
+      mkdirSync(resolve(dir, 'beacon/scripts'), { recursive: true });
+      copyFileSync(resolve(__dirname, 'gradle-dependency-retry.cjs'),
+        resolve(dir, 'beacon/scripts/gradle-dependency-retry.cjs'));
       writeFileSync(resolve(dir, 'gradlew'), `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);

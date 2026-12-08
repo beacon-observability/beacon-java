@@ -44,6 +44,12 @@ Agent DEBUG output. Full per-test stdout/stderr remains in the uploaded JUnit XM
 test failures and full exception details still appear in the console. Local Gradle runs retain
 standard-stream logging unless this property is explicitly set.
 
+Module-test execution retries a dependency-resolution HTTP 429 at most twice, after 10 and
+20 seconds, using the identical task and toolchain arguments. This applies only when Gradle
+cannot construct the task dependency graph before tests start. Compilation failures, executed
+test failures, other HTTP errors, and cancellation are not retried. Every attempt streams its
+output; persistent rate limits retain the failed job status and still fail `Beacon required`.
+
 Wrapper validation, path-triggered metadata checks, dependency review, CodeQL, and workflow security scans continue to run independently and are not included in the test-job counts above. `Beacon required` does not replace them; configure them separately as required checks when appropriate.
 
 ### Merge gate

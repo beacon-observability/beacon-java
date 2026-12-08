@@ -9,6 +9,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Collections.emptyList;
 import static java.util.Collections.emptyMap;
 import static java.util.Collections.singletonList;
+import static java.util.Collections.singletonMap;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -48,6 +49,22 @@ class RuntimeLedgerBehaviorTest {
 
   private final Map<String, String> previousSettings = new HashMap<>();
   private final ObjectMapper json = new ObjectMapper();
+
+  @Test
+  void wireCollectionMetadataDoesNotChangeRetainedSbomDiagnostics() {
+    RuntimeLedger ledger = new RuntimeLedger();
+    Map<String, Object> inventory = new LinkedHashMap<>();
+    inventory.put("instance_id", "process");
+    inventory.put("_wire_collection_id", "collection");
+    inventory.put("_wire_snapshot_hash", "digest");
+    inventory.put("_wire_event_id", "part");
+    inventory.put("dependencies", emptyList());
+    inventory.put("part_index", 0);
+    inventory.put("part_count", 2);
+    ledger.sbom(inventory);
+    assertThat(ledger.health(emptyMap()).get("sbom"))
+        .isEqualTo(singletonMap("instance_id", "process"));
+  }
 
   @BeforeEach
   void captureSettings() {

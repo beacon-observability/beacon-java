@@ -15,16 +15,8 @@ import static java.util.logging.Level.WARNING;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.beacon.security.core.AttackEvidence;
 import io.beacon.security.core.Events;
-import io.beacon.security.core.Identity;
 import io.beacon.security.core.SecurityLogRecord;
 import io.beacon.security.core.Settings;
-import io.opentelemetry.api.GlobalOpenTelemetry;
-import io.opentelemetry.api.common.AttributeKey;
-import io.opentelemetry.api.logs.Severity;
-import io.opentelemetry.api.trace.Span;
-import io.opentelemetry.api.trace.SpanContext;
-import io.opentelemetry.api.trace.TraceFlags;
-import io.opentelemetry.api.trace.TraceState;
 import io.opentelemetry.context.Context;
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -79,7 +71,8 @@ public final class EvidenceExporter implements AutoCloseable {
   private boolean closing;
   private volatile long shutdownDeadline;
   private volatile long lastFileSuccess;
-  private volatile long lastOtelCall;
+  private final RemoteExporter remote =
+      new RemoteExporter(name -> counter(name).incrementAndGet(), this::loss);
   private final AtomicLong dropped = new AtomicLong();
   private final AtomicLong securityDropped = new AtomicLong();
   private final AtomicLong sbomDropped = new AtomicLong();
@@ -131,6 +124,14 @@ public final class EvidenceExporter implements AutoCloseable {
 
   /** Returns whether this event was accepted by the local export queue. */
   public boolean emit(Map<String, Object> event, Context context, boolean evidence) {
+    try {
+      if ("beacon.security.finding".equals(event.get("event_name"))) {
+        WireMapper.validateAttackInput(event);
+      }
+    } catch (IllegalArgumentException invalid) {
+      loss("security.invalid_event");
+      return false;
+    }
     Object name = event.get("event_name");
     if (!"beacon.security.finding".equals(name) && !"beacon.security.sbom.inventory".equals(name)) {
       return false;
@@ -154,7 +155,7 @@ public final class EvidenceExporter implements AutoCloseable {
       loss(channel + ".closed");
       return false;
     }
-    if (!target.offer(new Entry(Events.record(event), context, evidence, priority))) {
+    if (!target.offer(new Entry(Events.record(event), evidence, priority))) {
       loss(channel + ".queue_full");
       return false;
     }
@@ -186,6 +187,8 @@ public final class EvidenceExporter implements AutoCloseable {
     return map(
         "counters",
         values,
+        "remote",
+        remote.delivery(),
         "dropped",
         dropped.get(),
         "security_dropped",
@@ -205,16 +208,10 @@ public final class EvidenceExporter implements AutoCloseable {
         sbomQueue.size(),
         "last_file_write_at",
         lastFileSuccess == 0 ? null : Events.timestamp(lastFileSuccess),
-        "last_otel_api_call_at",
-        lastOtelCall == 0 ? null : Events.timestamp(lastOtelCall),
-        "evidence_file",
-        file == null ? "disabled" : file.toString(),
-        "otel_logs_config",
-        Settings.text("otel.logs.exporter", "agent_default"),
+        "remote_processing_semantics",
+        "per_event_acceptance_is_not_backend_storage",
         "backend_acknowledgement",
         "unknown",
-        "otel_semantics",
-        "api_emit_is_not_export_or_backend_ack",
         "delivery_guarantee",
         "bounded_best_effort_no_agent_replay",
         "file_write_semantics",
@@ -340,33 +337,6 @@ public final class EvidenceExporter implements AutoCloseable {
 
   private void export(Entry entry, Encoded encoded, String channel) {
     Map<String, Object> event = encoded.event;
-    String body = new String(encoded.bytes, UTF_8);
-    try {
-      GlobalOpenTelemetry.get()
-          .getLogsBridge()
-          .loggerBuilder(Events.PRODUCT)
-          .setInstrumentationVersion(Identity.VERSION)
-          .build()
-          .logRecordBuilder()
-          .setContext(invocationContext(entry.context, event))
-          .setTimestamp(encoded.record.timeUnixNano, NANOSECONDS)
-          .setSeverity(Severity.INFO)
-          .setSeverityText("INFO")
-          .setBody(body)
-          .setEventName(String.valueOf(event.get("event_name")))
-          .setAttribute(AttributeKey.stringKey("event_id"), encoded.record.eventId)
-          .setAttribute(AttributeKey.stringKey("source"), String.valueOf(event.get("source")))
-          .setAttribute(
-              AttributeKey.stringKey("event.name"), String.valueOf(event.get("event_name")))
-          .setAttribute(
-              AttributeKey.stringKey("language_version"), SecurityLogRecord.JAVA_LANGUAGE_VERSION)
-          .emit();
-      lastOtelCall = System.currentTimeMillis();
-      counter(channel + ".otel_api_emitted").incrementAndGet();
-    } catch (Throwable error) {
-      counter(channel + ".otel_api_failed").incrementAndGet();
-      logFailure(error);
-    }
     if (channel.equals("security") && (entry.evidence || encoded.truncated) && file != null) {
       try {
         if (writer == null) {
@@ -388,30 +358,7 @@ public final class EvidenceExporter implements AutoCloseable {
         logFailure(error);
       }
     }
-  }
-
-  private static Context invocationContext(Context requestContext, Map<String, Object> event) {
-    if (!"beacon.security.finding".equals(event.get("event_name"))) {
-      return Context.root();
-    }
-    Object trace = event.get("trace_id");
-    Object span = event.get("span_id");
-    Object flags = event.get("trace_flags");
-    if (trace instanceof String && span instanceof String) {
-      SpanContext invocation =
-          SpanContext.create(
-              (String) trace,
-              (String) span,
-              flags instanceof Number
-                  ? TraceFlags.fromByte(((Number) flags).byteValue())
-                  : TraceFlags.getDefault(),
-              TraceState.getDefault());
-      if (invocation.isValid()) {
-        return requestContext.with(Span.wrap(invocation));
-      }
-    }
-    // No invocation span was observed; do not fall back to the request-entry span.
-    return requestContext.with(Span.getInvalid());
+    remote.emit(channel.equals("sbom") ? entry.event : encoded.event);
   }
 
   private void openWriter() throws IOException {
@@ -485,6 +432,7 @@ public final class EvidenceExporter implements AutoCloseable {
     }
     if (shutdownIncomplete.get()) {
       running = false;
+      remote.close(shutdownDeadline);
       discardPending(queue, "security");
       discardPending(evidenceQueue, "security");
       discardPending(sbomQueue, "sbom");
@@ -502,6 +450,7 @@ public final class EvidenceExporter implements AutoCloseable {
       if (worker.isAlive() || sbomWorker.isAlive() || System.nanoTime() >= shutdownDeadline) {
         markShutdownIncomplete();
       }
+      remote.close(shutdownDeadline);
       discardPending(queue, "security");
       discardPending(evidenceQueue, "security");
       discardPending(sbomQueue, "sbom");
@@ -568,13 +517,11 @@ public final class EvidenceExporter implements AutoCloseable {
 
   private static final class Entry {
     final Map<String, Object> event;
-    final Context context;
     final boolean evidence;
     final int priority;
 
-    Entry(Map<String, Object> event, Context context, boolean evidence, int priority) {
+    Entry(Map<String, Object> event, boolean evidence, int priority) {
       this.event = event;
-      this.context = context;
       this.evidence = evidence;
       this.priority = priority;
     }

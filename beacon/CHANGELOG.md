@@ -4,6 +4,13 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Unreleased
 
+- **Breaking:** Send Security findings and runtime SBOM using dedicated `beacon.security.v1`
+  HTTP/protobuf or gRPC, independently of OTel Logs. Configure `beacon.security.exporter.mode`
+  and its endpoint and use a compatible receiver; OTLP Logs settings no longer enable Security
+  delivery. Preserve local evidence, ledger and CycloneDX diagnostics. Add fixed spec provenance,
+  cross-language vectors, complete-collection hashes, bounded retries and cancellable workers.
+  See [Security transport migration](../extensions/security/WIRE-PROTOCOL.md).
+
 - **Breaking:** HTTP Profiling uploads now emit `service.name`, `deployment.environment.name`, and
   `service.version` in place of `service`, `env`, and `version`. Before upgrading, verify that
   your receiver accepts the standard keys and set `deployment.environment.name` for environment

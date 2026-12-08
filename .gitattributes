@@ -3,6 +3,8 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 
+beacon/security-spec/**/*.bin -text
+
 licenses/** linguist-generated
 
 .github/workflows/*.lock.yml linguist-generated=true

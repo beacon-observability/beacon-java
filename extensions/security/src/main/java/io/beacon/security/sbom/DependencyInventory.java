@@ -10,9 +10,14 @@ import static java.util.Arrays.asList;
 import static java.util.Collections.emptyList;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.protobuf.CodedOutputStream;
 import io.beacon.security.core.Events;
 import io.beacon.security.core.SecurityLogRecord;
 import io.beacon.security.core.Settings;
+import io.beacon.security.exporter.SnapshotHash;
+import io.beacon.security.exporter.WireMapper;
+import io.beacon.security.proto.v1.Component;
+import io.beacon.security.proto.v1.PublishSbomRequest;
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -21,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 
 final class DependencyInventory {
   private static final ObjectMapper json = new ObjectMapper();
@@ -56,6 +62,21 @@ final class DependencyInventory {
     envelope.put("part_index", Integer.MAX_VALUE);
     envelope.put("part_count", Integer.MAX_VALUE);
     envelope.put("dependencies", emptyList());
+    List<Component> wireDependencies = new ArrayList<>();
+    for (Map<String, Object> row : dependencies) {
+      wireDependencies.add(WireMapper.component(row));
+    }
+    String collectionId = "collection-" + UUID.randomUUID();
+    envelope.put("_wire_collection_id", collectionId);
+    envelope.put("_wire_snapshot_hash", SnapshotHash.hash(wireDependencies));
+    envelope.put("_wire_event_id", collectionId + "-2147483646");
+    // Reserve length-prefix growth around the nested snapshot/request. Each
+    // component contributes its exact tag, length and serialized message bytes.
+    int wireOverhead = wireSize(envelope, emptyList()) + 10;
+    int wireMaximum = Settings.limit("beacon.security.exporter.batch.max_bytes", 1048576);
+    if (wireOverhead > wireMaximum) {
+      throw new IOException("dependency_snapshot_envelope_exceeds_wire_budget");
+    }
     int maximum =
         Math.min(
             Settings.limit("beacon.security.evidence.max.bytes", 65536),
@@ -68,23 +89,37 @@ final class DependencyInventory {
     List<Map<String, Object>> chunk = new ArrayList<>();
     chunks.add(chunk);
     int bytes = overhead;
-    for (Map<String, Object> row : dependencies) {
+    int wireBytes = wireOverhead;
+    for (int dependencyIndex = 0; dependencyIndex < dependencies.size(); dependencyIndex++) {
+      Map<String, Object> row = dependencies.get(dependencyIndex);
       // Rows are embedded once in the compact Body, not escaped inside a message string.
       int size = json.writeValueAsBytes(row).length;
       if (overhead + size > maximum) {
         throw new IOException("dependency_snapshot_item_exceeds_budget");
       }
-      if (bytes + size + (chunk.isEmpty() ? 0 : 1) > maximum) {
+      int componentSize = wireDependencies.get(dependencyIndex).getSerializedSize();
+      int wireSize =
+          CodedOutputStream.computeTagSize(9)
+              + CodedOutputStream.computeUInt32SizeNoTag(componentSize)
+              + componentSize;
+      if (bytes + size + (chunk.isEmpty() ? 0 : 1) > maximum
+          || wireBytes + wireSize > wireMaximum) {
         chunk = new ArrayList<>();
         chunks.add(chunk);
         bytes = overhead;
+        wireBytes = wireOverhead;
+      }
+      if (wireOverhead + wireSize > wireMaximum) {
+        throw new IOException("dependency_snapshot_item_exceeds_wire_budget");
       }
       bytes += size + (chunk.isEmpty() ? 0 : 1);
+      wireBytes += wireSize;
       chunk.add(row);
     }
     List<Map<String, Object>> result = new ArrayList<>();
     for (int index = 0; index < chunks.size(); index++) {
       Map<String, Object> part = new LinkedHashMap<>(envelope);
+      part.put("_wire_event_id", collectionId + "-" + index);
       part.put("dependencies", chunks.get(index));
       if (chunks.size() > 1) {
         part.put("part_index", index);
@@ -96,6 +131,18 @@ final class DependencyInventory {
       result.add(part);
     }
     return result;
+  }
+
+  private static int wireSize(Map<String, Object> envelope, List<Map<String, Object>> dependencies)
+      throws IOException {
+    Map<String, Object> probe = new LinkedHashMap<>(envelope);
+    probe.put("dependencies", dependencies);
+    probe.put("part_index", Integer.MAX_VALUE - 1);
+    return PublishSbomRequest.newBuilder()
+        .setContext(WireMapper.context())
+        .setSnapshot(WireMapper.snapshot(probe))
+        .build()
+        .getSerializedSize();
   }
 
   static Map<String, Object> dependency(Map<String, Object> record) {
@@ -112,7 +159,7 @@ final class DependencyInventory {
   static String identityHash(String name, String version) {
     try {
       // This MD5 is a coordinate deduplication key, never an artifact-integrity checksum.
-      return Component.hex(
+      return io.beacon.security.sbom.Component.hex(
           MessageDigest.getInstance("MD5").digest(json.writeValueAsBytes(asList(name, version))));
     } catch (IOException | NoSuchAlgorithmException error) {
       throw new IllegalStateException("Unable to encode dependency coordinates", error);

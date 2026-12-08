@@ -32,6 +32,7 @@ HTTP base URLs append `/v1/security/findings` or `/v1/security/sbom/snapshots`; 
 overrides are full URLs. gRPC endpoints are authorities without RPC paths. Headers split on commas
 and the first `=` before percent-decoding values: `%2C` is a comma, `%20` a space, and `+` remains
 literal. Transport-controlled headers, malformed pairs, CR/LF and credentials in URLs are rejected.
+Both transports identify the producer with `beacon-java/<version>` in the User-Agent.
 Errors do not echo configured secrets. `tls.ca_file` accepts a PEM trust bundle; mTLS requires
 both a PEM client certificate (optionally followed by its chain) and unencrypted PEM PKCS#8 key.
 Security's copy of process command metadata redacts exporter header/endpoint JVM arguments,
@@ -55,6 +56,8 @@ with unchanged IDs/content. Rejection counts, uniqueness and request membership 
 malformed replies are not successful delivery. Transport retries have bounded attempts, jittered
 backoff, retry-hint handling and total elapsed time. Oversized finding batches split; an
 unsendable individual event/part is counted as loss rather than replayed indefinitely.
+Generic gRPC `RESOURCE_EXHAUSTED` uses bounded backoff retries with unchanged payloads;
+only an explicit message-size error from the pinned gRPC implementation triggers splitting.
 
 All SBOM parts share a collection ID, collection time and mandatory hash of the complete dependency
 multiset. Canonicalization uses unsigned UTF-8 sorting, exact escaping, optional hash presence,

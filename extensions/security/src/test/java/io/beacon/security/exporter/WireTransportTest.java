@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.google.protobuf.Message;
+import io.beacon.security.core.Identity;
 import io.beacon.security.proto.v1.ExportFindingsRequest;
 import io.beacon.security.proto.v1.ExportFindingsResponse;
 import io.beacon.security.proto.v1.PartialSuccess;
@@ -29,6 +30,7 @@ import io.grpc.ServerCall;
 import io.grpc.ServerCallHandler;
 import io.grpc.ServerInterceptor;
 import io.grpc.ServerInterceptors;
+import io.grpc.Status;
 import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.netty.shaded.io.netty.handler.ssl.ClientAuth;
@@ -142,6 +144,7 @@ class WireTransportTest {
     GlobalOpenTelemetry.set(otel);
     List<Message> received = new CopyOnWriteArrayList<>();
     List<String> authentication = new CopyOnWriteArrayList<>();
+    List<String> userAgents = new CopyOnWriteArrayList<>();
     HeldCertificate ca =
         new HeldCertificate.Builder().certificateAuthority(1).commonName("fixture CA").build();
     HeldCertificate serverCertificate =
@@ -198,6 +201,7 @@ class WireTransportTest {
                   assertThat(request.getHeader("Content-Encoding"))
                       .isEqualTo(compression.equals("gzip") ? "gzip" : null);
                   authentication.add(request.getHeader("Authorization"));
+                  userAgents.add(request.getHeader("User-Agent"));
                   return accepted();
                 } catch (IOException error) {
                   throw new AssertionError(error);
@@ -256,6 +260,10 @@ class WireTransportTest {
                                 headers.get(
                                     Metadata.Key.of(
                                         "authorization", Metadata.ASCII_STRING_MARSHALLER)));
+                            userAgents.add(
+                                headers.get(
+                                    Metadata.Key.of(
+                                        "user-agent", Metadata.ASCII_STRING_MARSHALLER)));
                             return next.startCall(call, headers);
                           }
                         }))
@@ -284,6 +292,9 @@ class WireTransportTest {
       }
       assertThat(logsAccess.get()).isZero();
       assertThat(authentication).containsOnly("Bearer fixture+a,b=1").hasSize(2);
+      assertThat(userAgents)
+          .hasSize(2)
+          .allSatisfy(value -> assertThat(value).startsWith("beacon-java/" + Identity.VERSION));
       assertThat(counter(exporter, "security.remote.accepted")).isEqualTo(1);
       assertThat(counter(exporter, "sbom.remote.accepted")).isEqualTo(1);
       assertThat(exporter.dropped()).isZero();
@@ -297,6 +308,107 @@ class WireTransportTest {
         grpc.shutdownNow().awaitTermination(5, SECONDS);
       }
       http.shutdown();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void retriesGrpcQuotaExhaustionWithBackoffWithoutSplittingOrDropping(int batchSize)
+      throws Exception {
+    List<ExportFindingsRequest> received = new CopyOnWriteArrayList<>();
+    List<Long> times = new CopyOnWriteArrayList<>();
+    Server server =
+        NettyServerBuilder.forPort(0)
+            .addService(
+                new SecurityExportServiceGrpc.SecurityExportServiceImplBase() {
+                  @Override
+                  public void exportFindings(
+                      ExportFindingsRequest request,
+                      StreamObserver<ExportFindingsResponse> response) {
+                    request.getFindingsList().forEach(WireMapper::validate);
+                    received.add(request);
+                    times.add(System.nanoTime());
+                    if (received.size() == 1) {
+                      response.onError(Status.RESOURCE_EXHAUSTED.asRuntimeException());
+                    } else {
+                      response.onNext(ExportFindingsResponse.getDefaultInstance());
+                      response.onCompleted();
+                    }
+                  }
+                })
+            .build()
+            .start();
+    try {
+      System.setProperty("beacon.security.exporter.mode", "grpc");
+      System.setProperty(
+          "beacon.security.exporter.endpoint", "http://localhost:" + server.getPort());
+      System.setProperty("beacon.security.exporter.batch.flush_interval_ms", "100");
+      System.setProperty("beacon.security.exporter.retry.initial_backoff_ms", "100");
+      System.setProperty("beacon.security.exporter.retry.max_backoff_ms", "100");
+      EvidenceExporter exporter = new EvidenceExporter();
+      try {
+        for (int index = 0; index < batchSize; index++) {
+          exporter.emit(finding("quota-" + index), Context.root(), false);
+        }
+        await(() -> counter(exporter, "security.remote.accepted") == batchSize);
+      } finally {
+        exporter.close();
+      }
+      assertThat(received).hasSize(2);
+      assertThat(received.get(0).getFindingsCount()).isEqualTo(batchSize);
+      assertThat(received.get(1)).isEqualTo(received.get(0));
+      assertThat(times.get(1) - times.get(0)).isGreaterThanOrEqualTo(MILLISECONDS.toNanos(50));
+      assertThat(exporter.dropped()).isZero();
+    } finally {
+      server.shutdownNow().awaitTermination(5, SECONDS);
+    }
+  }
+
+  @Test
+  void splitsGrpcBatchesWhenTheReceiverExplicitlyReportsItsMessageSizeLimit() throws Exception {
+    int singleBytes =
+        ExportFindingsRequest.newBuilder()
+            .setContext(WireMapper.context())
+            .addFindings(WireMapper.finding(finding("a")))
+            .build()
+            .getSerializedSize();
+    List<ExportFindingsRequest> received = new CopyOnWriteArrayList<>();
+    Server server =
+        NettyServerBuilder.forPort(0)
+            .maxInboundMessageSize(singleBytes)
+            .addService(
+                new SecurityExportServiceGrpc.SecurityExportServiceImplBase() {
+                  @Override
+                  public void exportFindings(
+                      ExportFindingsRequest request,
+                      StreamObserver<ExportFindingsResponse> response) {
+                    request.getFindingsList().forEach(WireMapper::validate);
+                    received.add(request);
+                    response.onNext(ExportFindingsResponse.getDefaultInstance());
+                    response.onCompleted();
+                  }
+                })
+            .build()
+            .start();
+    try {
+      System.setProperty("beacon.security.exporter.mode", "grpc");
+      System.setProperty(
+          "beacon.security.exporter.endpoint", "http://localhost:" + server.getPort());
+      System.setProperty("beacon.security.exporter.batch.flush_interval_ms", "100");
+      EvidenceExporter exporter = new EvidenceExporter();
+      try {
+        exporter.emit(finding("a"), Context.root(), false);
+        exporter.emit(finding("b"), Context.root(), false);
+        await(() -> counter(exporter, "security.remote.accepted") == 2);
+      } finally {
+        exporter.close();
+      }
+      assertThat(received).hasSize(2);
+      assertThat(received).allSatisfy(request -> assertThat(request.getFindingsList()).hasSize(1));
+      assertThat(counter(exporter, "security.remote.attempted")).isEqualTo(3);
+      assertThat(exporter.dropped()).isZero();
+    } finally {
+      server.shutdownNow().awaitTermination(5, SECONDS);
     }
   }
 

@@ -9,6 +9,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 
 import com.google.protobuf.Message;
+import io.beacon.security.core.Identity;
 import io.beacon.security.proto.v1.ExportFindingsRequest;
 import io.beacon.security.proto.v1.ExportFindingsResponse;
 import io.beacon.security.proto.v1.PartialSuccess;
@@ -55,6 +56,7 @@ import okhttp3.tls.HeldCertificate;
 /** A cancellable request, including connection setup and complete response consumption. */
 final class WireTransport implements AutoCloseable {
   private static final MediaType PROTOBUF = MediaType.get("application/x-protobuf");
+  private static final String USER_AGENT = "beacon-java/" + Identity.VERSION;
   private final ExportSettings settings;
   private final OkHttpClient http;
   private final ManagedChannel channel;
@@ -114,6 +116,7 @@ final class WireTransport implements AutoCloseable {
               : settings.endpoint.getPort();
       NettyChannelBuilder builder =
           NettyChannelBuilder.forAddress(settings.endpoint.getHost(), port)
+              .userAgent(USER_AGENT)
               .disableRetry()
               .maxInboundMessageSize(1048576);
       if (settings.endpoint.getScheme().equals("https")) {
@@ -165,7 +168,7 @@ final class WireTransport implements AutoCloseable {
             code == Status.Code.UNAVAILABLE
                 || code == Status.Code.RESOURCE_EXHAUSTED
                 || code == Status.Code.DEADLINE_EXCEEDED,
-            code == Status.Code.RESOURCE_EXHAUSTED,
+            code == Status.Code.RESOURCE_EXHAUSTED && isMessageSizeLimit(error),
             0);
       }
     }
@@ -180,6 +183,7 @@ final class WireTransport implements AutoCloseable {
     Request.Builder builder =
         new Request.Builder()
             .url(settings.endpoint.toString())
+            .header("User-Agent", USER_AGENT)
             .header("Accept", PROTOBUF.toString())
             .post(RequestBody.create(bytes, PROTOBUF));
     for (Map.Entry<String, String> header : settings.headers.entrySet()) {
@@ -215,6 +219,15 @@ final class WireTransport implements AutoCloseable {
     } finally {
       active.compareAndSet(call, null);
     }
+  }
+
+  private static boolean isMessageSizeLimit(StatusRuntimeException error) {
+    // RESOURCE_EXHAUSTED also means quota/rate limiting. Only the pinned gRPC
+    // deframer's explicit size error identifies a batch that should be split;
+    // unknown reasons retain bounded backoff retries, including single events.
+    String description = error.getStatus().getDescription();
+    return description != null
+        && description.matches("gRPC message exceeds maximum size [0-9]+: [0-9]+");
   }
 
   private static byte[] readBounded(ResponseBody body) throws IOException {

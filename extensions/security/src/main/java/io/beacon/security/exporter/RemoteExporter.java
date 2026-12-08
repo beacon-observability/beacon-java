@@ -58,7 +58,7 @@ final class RemoteExporter {
     try {
       Message message = inventory ? WireMapper.snapshot(event) : WireMapper.finding(event);
       return channel.offer(new Pending(message, WireMapper.context()));
-    } catch (IOException | IllegalArgumentException | ClassCastException error) {
+    } catch (IOException | IllegalArgumentException | ClassCastException ignored) {
       loss.accept(channel.name + ".invalid_event");
       return false;
     }
@@ -124,7 +124,7 @@ final class RemoteExporter {
         if (configuration.endpoint != null) {
           client = new WireTransport(configuration);
         }
-      } catch (IOException | IllegalArgumentException error) {
+      } catch (IOException | IllegalArgumentException ignored) {
         failed = true;
         count.accept(name + ".configuration_error");
         logger.warning(
@@ -212,10 +212,10 @@ final class RemoteExporter {
             }
           }
           deliver(batch, 1, System.nanoTime() + MILLISECONDS.toNanos(settings.maxElapsedMillis));
-        } catch (InterruptedException interrupted) {
+        } catch (InterruptedException ignored) {
           Thread.currentThread().interrupt();
           return;
-        } catch (RuntimeException error) {
+        } catch (RuntimeException ignored) {
           // Malformed collector input must not terminate the application's thread.
           count.accept(name + ".worker_error");
           for (Pending entry : pending) {
@@ -272,10 +272,10 @@ final class RemoteExporter {
         try {
           count.accept(name + ".attempted");
           response = transport.send(request, deadline);
-        } catch (InvalidProtocolBufferException error) {
+        } catch (InvalidProtocolBufferException ignored) {
           discard(batch, "invalid_response");
           return;
-        } catch (IOException error) {
+        } catch (IOException ignored) {
           response = WireTransport.Result.failure(true, false, 0);
         }
         long hint = response.retryAfterMillis;
@@ -287,7 +287,7 @@ final class RemoteExporter {
           Map<String, RejectedEvent> rejected;
           try {
             rejected = rejections(ids, response.partial);
-          } catch (IllegalArgumentException error) {
+          } catch (IllegalArgumentException ignored) {
             discard(batch, "invalid_response");
             return;
           }
@@ -364,7 +364,7 @@ final class RemoteExporter {
         if (remaining > 0) {
           NANOSECONDS.timedJoin(worker, remaining);
         }
-      } catch (InterruptedException interrupted) {
+      } catch (InterruptedException ignored) {
         Thread.currentThread().interrupt();
       }
     }

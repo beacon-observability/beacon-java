@@ -94,8 +94,8 @@ final class TlsMaterial {
       }
       context = SSLContext.getInstance("TLS");
       context.init(keys, new TrustManager[] {trust}, null);
-    } catch (GeneralSecurityException | IllegalArgumentException error) {
-      throw new IOException("invalid_security_tls_configuration", error);
+    } catch (GeneralSecurityException | IllegalArgumentException e) {
+      throw new IOException("invalid_security_tls_configuration", e);
     }
   }
 

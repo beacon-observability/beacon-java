@@ -10,6 +10,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Arrays.asList;
 import static java.util.Collections.emptyList;
 import static java.util.Collections.emptyMap;
+import static java.util.Collections.singletonList;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,8 +46,10 @@ import io.opentelemetry.context.propagation.ContextPropagators;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -58,7 +61,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.zip.GZIPInputStream;
 import okhttp3.Dns;
+import okhttp3.Headers;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -568,6 +573,74 @@ class WireTransportTest {
     } finally {
       server.shutdown();
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"http", "grpc"})
+  void canonicalDeadlineOverridesIndependentClientPhaseTimeouts(String mode) throws Exception {
+    try (MockWebServer server = new MockWebServer()) {
+      if (mode.equals("grpc")) {
+        server.setProtocols(singletonList(Protocol.H2_PRIOR_KNOWLEDGE));
+      }
+      server.start();
+      System.setProperty("beacon.security.exporter.mode", mode);
+      System.setProperty("beacon.security.exporter.endpoint", server.url("/").toString());
+      System.setProperty("beacon.security.exporter.timeout_ms", "2000");
+      byte[] payload =
+          ExportFindingsResponse.newBuilder()
+              .setPartialSuccess(PartialSuccess.getDefaultInstance())
+              .build()
+              .toByteArray();
+      MockResponse response;
+      if (mode.equals("grpc")) {
+        response =
+            new MockResponse()
+                .setHeader("Content-Type", "application/grpc")
+                .setTrailers(new Headers.Builder().add("grpc-status", "0").build())
+                .setBody(
+                    new Buffer()
+                        .write(
+                            ByteBuffer.allocate(payload.length + 5)
+                                .put((byte) 0)
+                                .putInt(payload.length)
+                                .put(payload)
+                                .array()));
+      } else {
+        response = accepted().setBody(new Buffer().write(payload));
+      }
+      server.enqueue(response.setBodyDelay(200, MILLISECONDS));
+      // Magnify the hidden phase timeout without making the regression take over 10 seconds.
+      OkHttpClient.Builder client =
+          new OkHttpClient.Builder()
+              .connectTimeout(Duration.ofMillis(1))
+              .readTimeout(Duration.ofMillis(1))
+              .writeTimeout(Duration.ofMillis(1));
+      try (WireTransport transport = new WireTransport(new ExportSettings(false), client)) {
+        assertThat(
+                transport.send(ExportFindingsRequest.getDefaultInstance(), Long.MAX_VALUE).partial)
+            .isNotNull();
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"http", "grpc"})
+  void unsupportedHeaderDisablesRemoteWhileKeepingLocalEvidence(String mode) throws Exception {
+    System.setProperty("beacon.security.exporter.mode", mode);
+    System.setProperty("beacon.security.exporter.endpoint", "http://127.0.0.1:1");
+    System.setProperty("beacon.security.exporter.headers", "authorization=private-%E4%B8%AD");
+    Path evidence = directory.resolve("header-error.jsonl");
+    System.setProperty("beacon.security.evidence.file", evidence.toString());
+    EvidenceExporter exporter = new EvidenceExporter();
+    try {
+      assertThat(exporter.emit(finding("local-after-header-error"), Context.root(), true)).isTrue();
+    } finally {
+      exporter.close();
+    }
+    assertThat(counter(exporter, "security.remote.configuration_error")).isEqualTo(1);
+    assertThat(counter(exporter, "security.remote.worker_error")).isZero();
+    assertThat(new String(Files.readAllBytes(evidence), UTF_8))
+        .contains("local-after-header-error");
   }
 
   @Test

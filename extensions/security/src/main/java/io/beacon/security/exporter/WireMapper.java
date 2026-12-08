@@ -36,9 +36,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /** Projects collected structural evidence onto the fixed Security v1 schema. */
 public final class WireMapper {
+  private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
+  private static final Pattern SPAN_ID = Pattern.compile("[0-9a-f]{16}");
+  private static final Pattern SNAPSHOT_HASH = Pattern.compile("[0-9a-f]{64}");
   private static final List<String> REDACTED_ARGUMENTS =
       asList(
           "-Dbeacon.security.exporter.headers=", "-Dbeacon.security.exporter.endpoint=",
@@ -271,9 +275,9 @@ public final class WireMapper {
             .contains(finding.getAttackEvidence().getStatus())
         || (finding.hasComponent() && finding.getComponent().getName().isEmpty())
         || (!finding.getTrace().getTraceId().isEmpty()
-            && !finding.getTrace().getTraceId().matches("[0-9a-f]{32}"))
+            && !TRACE_ID.matcher(finding.getTrace().getTraceId()).matches())
         || (!finding.getTrace().getSpanId().isEmpty()
-            && !finding.getTrace().getSpanId().matches("[0-9a-f]{16}"))
+            && !SPAN_ID.matcher(finding.getTrace().getSpanId()).matches())
         || Integer.compareUnsigned(finding.getTrace().getTraceFlags(), 255) > 0) {
       throw new IllegalArgumentException("invalid_event");
     }
@@ -285,7 +289,7 @@ public final class WireMapper {
         || snapshot.getCollectionId().isEmpty()
         || snapshot.getTimeUnixNano() <= 0
         || snapshot.getInstanceId().isEmpty()
-        || !snapshot.getSnapshotHash().matches("[0-9a-f]{64}")
+        || !SNAPSHOT_HASH.matcher(snapshot.getSnapshotHash()).matches()
         || (snapshot.hasStartedAtUnixNano() && snapshot.getStartedAtUnixNano() <= 0)
         || snapshot.getDependenciesList().stream().anyMatch(row -> row.getName().isEmpty())
         || (multipart

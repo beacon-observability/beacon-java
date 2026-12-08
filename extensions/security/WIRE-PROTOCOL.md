@@ -47,7 +47,9 @@ configuration closes the affected signal, counts a configuration error and prese
 HTTP base URLs append `/v1/security/findings` or `/v1/security/sbom/snapshots`; per-signal HTTP
 overrides are full URLs. gRPC endpoints are authorities without RPC paths. Headers split on commas
 and the first `=` before percent-decoding values: `%2C` is a comma, `%20` a space, and `+` remains
-literal. Transport-controlled headers, malformed pairs, CR/LF and credentials in URLs are rejected.
+literal. Header values must be printable ASCII after decoding. Transport-controlled headers,
+malformed pairs, non-ASCII/control characters and credentials in URLs are rejected during
+configuration, without starting a remote worker.
 Both transports identify the producer with `beacon-java/<version>` in the User-Agent.
 Errors do not echo configured secrets. `tls.ca_file` accepts a PEM trust bundle; mTLS requires
 both a PEM client certificate (optionally followed by its chain) and unencrypted PEM PKCS#8 key.

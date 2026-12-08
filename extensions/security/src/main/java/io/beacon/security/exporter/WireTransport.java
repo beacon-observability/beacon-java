@@ -24,12 +24,14 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.ByteBuffer;
+import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import okhttp3.Call;
@@ -45,6 +47,9 @@ import okhttp3.ResponseBody;
 /** Security unary calls over the pinned Agent's existing OkHttp engine. */
 final class WireTransport implements AutoCloseable {
   private static final int MAX_RESPONSE_BYTES = 1048576;
+  private static final Pattern GRPC_STATUS = Pattern.compile("(?:[0-9]|1[0-6])");
+  private static final Pattern GRPC_SIZE_LIMIT =
+      Pattern.compile("gRPC message exceeds maximum size [0-9]+: [0-9]+");
   private static final MediaType PROTOBUF = MediaType.get("application/x-protobuf");
   private static final MediaType GRPC = MediaType.get("application/grpc");
   private static final String USER_AGENT = "beacon-java/" + Identity.VERSION;
@@ -63,7 +68,15 @@ final class WireTransport implements AutoCloseable {
     this.settings = settings;
     grpc = settings.mode.equals("grpc");
     // Own client/pool, shared engine classes. Closing Security must not close SDK exporters.
-    httpBuilder.followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false);
+    // The absolute Call deadline owns connect, TLS, write and complete-body timeout.
+    // Independent OkHttp defaults would otherwise shorten configured timeouts above 10 seconds.
+    httpBuilder
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .connectTimeout(Duration.ZERO)
+        .readTimeout(Duration.ZERO)
+        .writeTimeout(Duration.ZERO);
     if (grpc) {
       httpBuilder.protocols(
           settings.endpoint.getScheme().equals("http")
@@ -177,7 +190,7 @@ final class WireTransport implements AutoCloseable {
       status = response.header("grpc-status");
       description = response.header("grpc-message");
     }
-    if (status == null || !status.matches("(?:[0-9]|1[0-6])")) {
+    if (status == null || !GRPC_STATUS.matcher(status).matches()) {
       throw invalidResponse();
     }
     int code = Integer.parseInt(status);
@@ -203,9 +216,9 @@ final class WireTransport implements AutoCloseable {
       try (InputStream payload = input) {
         return accepted(readBounded(payload, MAX_RESPONSE_BYTES), 0);
       }
-    } catch (IOException malformedPayload) {
+    } catch (IOException e) {
       // The complete network body is already in memory: a gzip/parse failure is permanent.
-      throw new InvalidProtocolBufferException(malformedPayload);
+      throw new InvalidProtocolBufferException(e);
     }
   }
 
@@ -226,9 +239,10 @@ final class WireTransport implements AutoCloseable {
       return false;
     }
     try {
-      return URLDecoder.decode(description.replace("+", "%2B"), "UTF-8")
-          .matches("gRPC message exceeds maximum size [0-9]+: [0-9]+");
-    } catch (IllegalArgumentException malformed) {
+      return GRPC_SIZE_LIMIT
+          .matcher(URLDecoder.decode(description.replace("+", "%2B"), "UTF-8"))
+          .matches();
+    } catch (IllegalArgumentException ignored) {
       return false;
     }
   }
@@ -272,7 +286,7 @@ final class WireTransport implements AutoCloseable {
     }
     try {
       return Math.max(0, Math.multiplyExact(Long.parseLong(value.trim()), 1000));
-    } catch (NumberFormatException | ArithmeticException error) {
+    } catch (NumberFormatException | ArithmeticException ignored) {
       try {
         return Math.max(
             0,
@@ -280,7 +294,7 @@ final class WireTransport implements AutoCloseable {
                     .toInstant()
                     .toEpochMilli()
                 - System.currentTimeMillis());
-      } catch (DateTimeParseException ignored) {
+      } catch (DateTimeParseException ignore) {
         return 0;
       }
     }

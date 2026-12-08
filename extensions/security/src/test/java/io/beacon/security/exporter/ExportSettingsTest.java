@@ -73,7 +73,9 @@ class ExportSettingsTest {
     "timeout_ms, 0",
     "retry.max_attempts, -1",
     "retry.max_elapsed_ms, secret-value",
-    "batch.max_bytes, nope"
+    "batch.max_bytes, nope",
+    "headers, authorization=private-%E4%B8%AD",
+    "headers, authorization=private-%C2%85"
   })
   void invalidConfigurationFailsClosedWithoutEchoingValues(String key, String value) {
     System.setProperty("beacon.security.exporter." + key, value);

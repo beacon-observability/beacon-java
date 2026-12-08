@@ -130,8 +130,8 @@ final class ExportSettings {
         return new URI(base + (sbom ? "/v1/security/sbom/snapshots" : "/v1/security/findings"));
       }
       return uri;
-    } catch (URISyntaxException error) {
-      throw invalid(error);
+    } catch (URISyntaxException e) {
+      throw invalid(e);
     }
   }
 
@@ -149,12 +149,12 @@ final class ExportSettings {
       String value;
       try {
         value = URLDecoder.decode(pair.substring(equals + 1).replace("+", "%2B"), "UTF-8");
-      } catch (UnsupportedEncodingException | IllegalArgumentException error) {
-        throw invalid(error);
+      } catch (UnsupportedEncodingException | IllegalArgumentException e) {
+        throw invalid(e);
       }
       if (!name.matches("[!#$%&'*+.^_`|~0-9a-z-]+")
           || RESERVED.contains(name)
-          || value.chars().anyMatch(character -> character < 32 || character == 127)
+          || value.chars().anyMatch(character -> character < 32 || character >= 127)
           || headers.put(name, value) != null) {
         throw invalid();
       }

@@ -33,12 +33,19 @@ Security is disabled by default. Enabling it also enables the runtime SBOM unles
 disabled. Remote delivery uses the explicitly configured Security exporter. Local JSON files
 are diagnostic output and remain disabled by default.
 
-## Download the released Agent
+## Choose a protocol-capable Agent
 
-Download and verify the complete Agent before deploying it:
+The dedicated Security protocol described here requires a build containing this migration.
+Earlier released agents, including the published v1.5.2, still use OTel Logs and do not understand
+these exporter settings. A development build can share the old release's version number; the
+filename alone does not identify protocol support. Until a release explicitly includes
+`beacon-security-proto-v1`, build this checkout using the next section.
+
+For a release whose notes explicitly include this protocol, replace the placeholder below and
+verify the complete Agent before deploying it:
 
 ```bash
-version=1.1.0
+version='<protocol-capable-release>'
 release="https://github.com/beacon-observability/beacon-java/releases/download/v$version"
 curl --fail --location --remote-name "$release/beacon-javaagent-$version.jar"
 curl --fail --location --remote-name "$release/beacon-javaagent-$version.jar.sha256"
@@ -62,30 +69,38 @@ export PATH="$JAVA_HOME/bin:$PATH"
 The application-facing artifact is:
 
 ```text
-javaagent/build/libs/beacon-javaagent-1.1.0.jar
+javaagent/build/libs/beacon-javaagent-<version>.jar
 ```
+
+`<version>` is read from `beacon/version.properties`. Use this newly built JAR for the examples
+below, not the same-named artifact from an older release.
 
 The internal `extensions/beacon-security-extension.jar` entry in that artifact is a packaging
 detail, not a separately supported distribution.
 
 ## Run a Java application
 
-Environment variables are the recommended deployment interface:
+Environment variables are the recommended deployment interface. From the repository root, select
+the artifact just built (for deployment, set `agent` to that artifact's installed location):
 
 ```bash
+version=$(sed -n 's/^version=//p' beacon/version.properties)
+agent="$PWD/javaagent/build/libs/beacon-javaagent-$version.jar"
 BEACON_SECURITY_ENABLED=true \
 OTEL_SERVICE_NAME=orders \
 BEACON_SECURITY_EXPORTER_MODE=http \
 BEACON_SECURITY_EXPORTER_ENDPOINT=http://127.0.0.1:9529 \
 OTEL_LOGS_EXPORTER=none \
-java -javaagent:/opt/beacon/beacon-javaagent-1.1.0.jar -jar orders.jar
+java "-javaagent:$agent" -jar orders.jar
 ```
 
 The equivalent JVM-property form is useful for local debugging:
 
 ```bash
+version=$(sed -n 's/^version=//p' beacon/version.properties)
+agent="$PWD/javaagent/build/libs/beacon-javaagent-$version.jar"
 java \
-  -javaagent:/opt/beacon/beacon-javaagent-1.1.0.jar \
+  "-javaagent:$agent" \
   -Dbeacon.security.enabled=true \
   -Dotel.service.name=orders \
   -Dbeacon.security.exporter.mode=http \
@@ -241,6 +256,8 @@ or a guarantee that pending events have arrived. Historical loss remains visible
 For a local inspection without an OTLP backend:
 
 ```bash
+version=$(sed -n 's/^version=//p' beacon/version.properties)
+agent="$PWD/javaagent/build/libs/beacon-javaagent-$version.jar"
 BEACON_SECURITY_ENABLED=true \
 BEACON_SECURITY_LOCAL_OUTPUT_ENABLED=true \
 BEACON_SECURITY_OUTPUT=/tmp/beacon-security \
@@ -248,7 +265,7 @@ BEACON_SECURITY_EVIDENCE_FILE=/tmp/beacon-security/evidence.jsonl \
 OTEL_TRACES_EXPORTER=none \
 OTEL_METRICS_EXPORTER=none \
 OTEL_LOGS_EXPORTER=none \
-java -javaagent:javaagent/build/libs/beacon-javaagent-1.1.0.jar -jar app.jar
+java "-javaagent:$agent" -jar app.jar
 ```
 
 This produces `findings.json`, `health.json`, `runs.json`, and `application.cdx.json`. These files

@@ -5,6 +5,7 @@
 
 package io.beacon.security.sbom;
 
+import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Collections.emptyList;
 import static java.util.Collections.emptyMap;
@@ -18,7 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -31,6 +31,10 @@ import io.beacon.security.core.Events;
 import io.beacon.security.core.Identity;
 import io.beacon.security.core.SecurityLogRecord;
 import io.beacon.security.core.Values;
+import io.beacon.security.exporter.EvidenceExporter;
+import io.beacon.security.exporter.WireMapper;
+import io.beacon.security.proto.v1.PublishSbomRequest;
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
 import io.opentelemetry.instrumentation.config.bridge.DeclarativeConfigBridge;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
@@ -77,6 +81,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 class SbomInventoryBehaviorTest {
   private static final String[] SETTINGS = {
     "beacon.security.sbom.output",
+    "beacon.security.exporter.batch.max_bytes",
+    "beacon.security.exporter.mode",
+    "beacon.security.exporter.endpoint",
+    "beacon.security.sbom.exporter.enabled",
     "beacon.security.sbom.refresh.seconds",
     "beacon.security.sbom.max.archive.bytes",
     "beacon.security.sbom.max.scan.bytes",
@@ -103,6 +111,7 @@ class SbomInventoryBehaviorTest {
 
   @AfterEach
   void restoreSettings() {
+    WireMapper.configureResource(Attributes.empty());
     for (String key : SETTINGS) {
       String value = previousSettings.get(key);
       if (value == null) {
@@ -974,7 +983,7 @@ class SbomInventoryBehaviorTest {
   }
 
   @Test
-  void retainsPreviousSnapshotAndRetriesAfterEnvelopeBudgetFailure(@TempDir Path temp)
+  void localSnapshotContinuesAndRetriesAfterExportEnvelopeBudgetFailure(@TempDir Path temp)
       throws Exception {
     Path first = mavenJar(temp, "first.jar", "org.example", "first", "1.0.0", "first");
     Path second = mavenJar(temp, "second.jar", "org.example", "second", "1.0.0", "second");
@@ -987,12 +996,16 @@ class SbomInventoryBehaviorTest {
     String previousLimit = System.getProperty("beacon.security.evidence.max.bytes");
     try {
       inventory.refresh();
-      byte[] previous = Files.readAllBytes(inventory.output());
+      assertThat(component(read(inventory.output()), "first")).isNotNull();
       System.setProperty("java.class.path", first + File.pathSeparator + second);
       observed.set(new Class<?>[] {firstClass, typeAt(second.toUri().toURL())});
       System.setProperty("beacon.security.evidence.max.bytes", "1");
-      assertThrows(IOException.class, inventory::refresh);
-      assertTrue(Arrays.equals(previous, Files.readAllBytes(inventory.output())));
+      inventory.refresh();
+      assertThat(component(read(inventory.output()), "second")).isNotNull();
+      assertThat(inventory.health())
+          .containsEntry("status", "ok")
+          .containsEntry("last_export_error_type", "IOException");
+      assertThat(events).hasSize(1);
       System.setProperty("beacon.security.evidence.max.bytes", "65536");
       inventory.refresh();
       assertNotNull(component(read(inventory.output()), "second"));
@@ -1005,6 +1018,106 @@ class SbomInventoryBehaviorTest {
         System.setProperty("beacon.security.evidence.max.bytes", previousLimit);
       }
       inventory.close();
+    }
+  }
+
+  @Test
+  void localOnlySnapshotIgnoresTheRemoteWireBudget(@TempDir Path temp) throws IOException {
+    Path artifact = mavenJar(temp, "local.jar", "org.example", "local", "1.0.0", "local");
+    System.setProperty("java.class.path", artifact.toString());
+    System.setProperty("beacon.security.exporter.mode", "none");
+    System.setProperty("beacon.security.exporter.batch.max_bytes", "1");
+    try (SbomInventory inventory =
+        inventory(
+            temp.resolve("application.cdx.json"),
+            new ArrayList<>(),
+            instrumentation(typeAt(artifact.toUri().toURL())))) {
+      inventory.refresh();
+      assertThat(component(read(inventory.output()), "local")).isNotNull();
+      assertThat(inventory.health()).containsEntry("status", "ok");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"none", "signal_disabled", "no_endpoint", "invalid_configuration"})
+  void disabledRemoteNeverAppliesAWireBudget(String configuration, @TempDir Path temp)
+      throws IOException {
+    Path artifact = mavenJar(temp, "local.jar", "org.example", "local", "1.0.0", "local");
+    System.setProperty("java.class.path", artifact.toString());
+    System.setProperty(
+        "beacon.security.exporter.mode", configuration.equals("none") ? "none" : "http");
+    System.setProperty(
+        "beacon.security.exporter.endpoint",
+        configuration.equals("no_endpoint") ? "" : "http://127.0.0.1:4318");
+    System.setProperty(
+        "beacon.security.sbom.exporter.enabled",
+        configuration.equals("signal_disabled") ? "false" : "true");
+    System.setProperty(
+        "beacon.security.exporter.batch.max_bytes",
+        configuration.equals("invalid_configuration") ? "invalid" : "1");
+    WireMapper.configureResource(
+        Attributes.of(stringKey("large"), String.join("", nCopies(8192, "x"))));
+    System.setProperty(
+        "beacon.security.sbom.output", temp.resolve("application.cdx.json").toString());
+    try (EvidenceExporter exporter = new EvidenceExporter();
+        SbomInventory inventory =
+            new SbomInventory(
+                instrumentation(typeAt(artifact.toUri().toURL())),
+                ignored -> true,
+                emptyMap(),
+                DeclarativeConfigProperties.empty(),
+                exporter.sbomMaxBatchBytes())) {
+      assertThat(exporter.sbomMaxBatchBytes()).isZero();
+      inventory.refresh();
+      assertThat(component(read(inventory.output()), "local")).isNotNull();
+      assertThat(inventory.health())
+          .containsEntry("status", "ok")
+          .containsEntry("last_export_error_type", null);
+    }
+  }
+
+  @Test
+  void remoteBatchFailureDoesNotStaleLocalSnapshotOrResolutionAndCanRecover(@TempDir Path temp)
+      throws IOException {
+    Path first = mavenJar(temp, "first.jar", "org.example", "first", "1.0.0", "first");
+    Path second = mavenJar(temp, "second.jar", "org.example", "second", "1.0.0", "second");
+    System.setProperty("java.class.path", first.toString());
+    System.setProperty("beacon.security.exporter.mode", "http");
+    System.setProperty("beacon.security.exporter.endpoint", "http://127.0.0.1:4318");
+    System.setProperty("beacon.security.exporter.batch.max_bytes", "4096");
+    System.setProperty(
+        "beacon.security.sbom.output", temp.resolve("application.cdx.json").toString());
+    WireMapper.configureResource(
+        Attributes.of(stringKey("large"), String.join("", nCopies(8192, "x"))));
+    Class<?> firstClass = typeAt(first.toUri().toURL());
+    AtomicReference<Class<?>[]> observed = new AtomicReference<>(new Class<?>[] {firstClass});
+    List<Map<String, Object>> events = new ArrayList<>();
+    try (EvidenceExporter exporter = new EvidenceExporter();
+        SbomInventory inventory =
+            new SbomInventory(
+                instrumentation(observed),
+                events::add,
+                emptyMap(),
+                DeclarativeConfigProperties.empty(),
+                exporter.sbomMaxBatchBytes())) {
+      inventory.refresh();
+      assertThat(component(read(inventory.output()), "first")).isNotNull();
+      System.setProperty("java.class.path", first + File.pathSeparator + second);
+      observed.set(new Class<?>[] {firstClass, typeAt(second.toUri().toURL())});
+      inventory.refresh();
+      assertThat(component(read(inventory.output()), "second")).isNotNull();
+      assertThat(inventory.resolve(firstClass.getName(), firstClass.getClassLoader()))
+          .containsEntry("name", "org.example:first");
+      assertThat(events).isEmpty();
+      assertThat(inventory.health())
+          .containsEntry("status", "ok")
+          .containsEntry("last_export_error_type", "IOException");
+      assertThat(inventory.health().get("last_export_failure_at")).isNotNull();
+      WireMapper.configureResource(Attributes.empty());
+      inventory.refresh();
+      assertThat(events).hasSize(1);
+      assertThat((List<?>) events.get(0).get("dependencies")).hasSize(2);
+      assertThat(inventory.health()).containsEntry("last_export_error_type", null);
     }
   }
 
@@ -1703,6 +1816,31 @@ class SbomInventoryBehaviorTest {
         DependencyInventory.events(
             Values.map("event_name", "beacon.security.sbom.inventory"), emptyList());
     assertEquals(emptyList(), empty.get(0).get("dependencies"));
+  }
+
+  @Test
+  void remotePartsFitTheCompleteWireEnvelopeWithoutLosingDependencies() throws IOException {
+    List<Map<String, Object>> rows = new ArrayList<>();
+    for (int index = 0; index < 100; index++) {
+      rows.add(dependency("org.example:library-" + index, "1.0.0"));
+    }
+    List<Map<String, Object>> parts =
+        DependencyInventory.events(
+            Values.map("event_name", "beacon.security.sbom.inventory"), rows, 1024);
+    assertThat(parts).hasSizeGreaterThan(1);
+    List<Object> received = new ArrayList<>();
+    for (Map<String, Object> part : parts) {
+      PublishSbomRequest request =
+          PublishSbomRequest.newBuilder()
+              .setContext(WireMapper.context())
+              .setSnapshot(WireMapper.snapshot(part))
+              .build();
+      assertThat(request.getSerializedSize()).isLessThanOrEqualTo(1024);
+      assertThat(request.getSnapshot().getSnapshotHash())
+          .isEqualTo(parts.get(0).get("_wire_snapshot_hash"));
+      received.addAll((List<?>) part.get("dependencies"));
+    }
+    assertThat(received).containsExactlyElementsOf(rows);
   }
 
   @Test

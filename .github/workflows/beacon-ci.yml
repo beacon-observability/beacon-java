@@ -265,7 +265,7 @@ jobs:
           for task in "${tasks[@]}"; do
             [[ "$task" =~ ^:[A-Za-z0-9_.:-]+$ ]] || exit 1
           done
-          ./gradlew "${tasks[@]}" "-PtestJavaVersion=$TEST_JAVA" -PtestJavaVM=hotspot \
+          node beacon/scripts/gradle-dependency-retry.cjs "${tasks[@]}" "-PtestJavaVersion=$TEST_JAVA" -PtestJavaVM=hotspot \
             "-PtestIndy=$TEST_INDY" "-Porg.gradle.java.installations.paths=$TOOLCHAIN_PATHS" \
             -Porg.gradle.java.installations.auto-download=false -PtestShowStandardStreams=false --max-workers=2
       - name: Upload test reports

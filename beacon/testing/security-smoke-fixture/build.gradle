@@ -13,6 +13,10 @@ repositories {
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-web:2.7.18'
     implementation 'org.springframework.boot:spring-boot-starter-jdbc:2.7.18'
+    // Deliberately differ from the embedded extension's isolated dependencies.
+    implementation 'com.google.protobuf:protobuf-java:3.19.6'
+    implementation 'io.grpc:grpc-protobuf:1.6.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     runtimeOnly 'com.h2database:h2:2.2.224'
 }
 

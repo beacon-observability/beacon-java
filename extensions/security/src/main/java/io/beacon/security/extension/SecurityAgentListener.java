@@ -11,6 +11,7 @@ import io.beacon.security.core.Settings;
 import io.opentelemetry.instrumentation.api.incubator.config.internal.DeclarativeConfigUtil;
 import io.opentelemetry.javaagent.extension.AgentListener;
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk;
+import io.opentelemetry.sdk.autoconfigure.SdkAutoconfigureAccess;
 import java.lang.instrument.Instrumentation;
 import java.util.logging.Logger;
 
@@ -22,6 +23,8 @@ public final class SecurityAgentListener implements AgentListener {
     if (!Settings.enabled("beacon.security.enabled", false)) {
       return;
     }
+    // Use the pinned agent's accessor after all Resource customizers have run.
+    SecurityConfiguration.configure(SdkAutoconfigureAccess.getResource(sdk).getAttributes());
     Instrumentation instrumentation = null;
     try {
       // Pinned agent bootstrap API supplies actual loaded classes without triggering class loading.

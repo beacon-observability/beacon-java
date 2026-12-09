@@ -6,6 +6,8 @@
 package io.beacon.security.exporter;
 
 import static io.beacon.security.core.Values.map;
+import static io.opentelemetry.api.common.AttributeKey.stringArrayKey;
+import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Arrays.asList;
 import static java.util.Collections.emptyList;
@@ -18,8 +20,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.google.protobuf.Message;
 import io.beacon.security.core.Identity;
+import io.beacon.security.proto.v1.ArrayValue;
+import io.beacon.security.proto.v1.AttributeValue;
+import io.beacon.security.proto.v1.ExportContext;
 import io.beacon.security.proto.v1.ExportFindingsRequest;
 import io.beacon.security.proto.v1.ExportFindingsResponse;
+import io.beacon.security.proto.v1.KeyValue;
 import io.beacon.security.proto.v1.PartialSuccess;
 import io.beacon.security.proto.v1.PublishSbomRequest;
 import io.beacon.security.proto.v1.PublishSbomResponse;
@@ -39,6 +45,7 @@ import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.logs.LoggerProvider;
 import io.opentelemetry.api.trace.TracerProvider;
 import io.opentelemetry.context.Context;
@@ -51,6 +58,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -839,6 +847,110 @@ class WireTransportTest {
         exporter.close();
       }
       assertThat(exporter.dropped()).isZero();
+    } finally {
+      server.shutdown();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void securitySignalsOmitCommandLinesAndRetainOtherTypedAttributes(boolean sbom)
+      throws IOException, InterruptedException {
+    Attributes sdk =
+        Attributes.builder()
+            .put("service.name", "orders")
+            .put("process.command", "java")
+            .put("process.command_line", "java app.jar --password arbitrary-secret")
+            .put(
+                stringArrayKey("process.command_args"),
+                asList("java", "app.jar", "--api-key", "arbitrary-secret"))
+            .put("workers", 4L)
+            .put("canary", true)
+            .put("ratio", 0.5)
+            .put(stringArrayKey("regions"), asList("east", "west"))
+            .build();
+    WireMapper.configureResource(sdk);
+    MockWebServer server = server();
+    try {
+      server.enqueue(accepted());
+      EvidenceExporter exporter = new EvidenceExporter();
+      try {
+        exporter.emit(
+            sbom
+                ? map("event_name", "beacon.security.sbom.inventory", "dependencies", emptyList())
+                : finding("privacy"),
+            Context.root(),
+            false);
+        RecordedRequest received = server.takeRequest(5, SECONDS);
+        assertThat(received).isNotNull();
+        byte[] bytes = body(received);
+        ExportContext context =
+            sbom
+                ? PublishSbomRequest.parseFrom(bytes).getContext()
+                : ExportFindingsRequest.parseFrom(bytes).getContext();
+        assertThat(context.getResource().getAttributesList())
+            .extracting(KeyValue::getKey)
+            .doesNotContain("process.command_args", "process.command_line");
+        assertThat(context.toString()).doesNotContain("arbitrary-secret");
+        Map<String, AttributeValue> attributes = new HashMap<>();
+        context
+            .getResource()
+            .getAttributesList()
+            .forEach(row -> attributes.put(row.getKey(), row.getValue()));
+        assertThat(attributes)
+            .containsEntry(
+                "service.name", AttributeValue.newBuilder().setStringValue("orders").build())
+            .containsEntry(
+                "process.command", AttributeValue.newBuilder().setStringValue("java").build())
+            .containsEntry("workers", AttributeValue.newBuilder().setIntValue(4).build())
+            .containsEntry("canary", AttributeValue.newBuilder().setBoolValue(true).build())
+            .containsEntry("ratio", AttributeValue.newBuilder().setDoubleValue(0.5).build())
+            .containsEntry(
+                "regions",
+                AttributeValue.newBuilder()
+                    .setArrayValue(
+                        ArrayValue.newBuilder()
+                            .addValues(AttributeValue.newBuilder().setStringValue("east"))
+                            .addValues(AttributeValue.newBuilder().setStringValue("west")))
+                    .build())
+            .hasSize(6);
+        assertThat(sdk.get(stringKey("process.command_line"))).contains("arbitrary-secret");
+      } finally {
+        exporter.close();
+      }
+    } finally {
+      WireMapper.configureResource(Attributes.empty());
+      server.shutdown();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void everyHttpPostConsumesAnExporterAttempt(int attempts) throws Exception {
+    MockWebServer server = server();
+    try {
+      server.enqueue(new MockResponse().setResponseCode(503).setHeader("Retry-After", "0"));
+      server.enqueue(accepted());
+      System.setProperty("beacon.security.exporter.retry.max_attempts", Integer.toString(attempts));
+      EvidenceExporter exporter = new EvidenceExporter();
+      try {
+        exporter.emit(finding("attempt-budget"), Context.root(), false);
+        await(
+            () ->
+                counter(exporter, "security.remote.accepted")
+                        + counter(exporter, "security.remote.retry_exhausted")
+                    == 1);
+      } finally {
+        exporter.close();
+      }
+      assertThat(server.getRequestCount()).isEqualTo(attempts);
+      assertThat(counter(exporter, "security.remote.attempted")).isEqualTo(attempts);
+      assertThat(counter(exporter, "security.remote.accepted")).isEqualTo(attempts - 1);
+      assertThat(exporter.dropped()).isEqualTo(2 - attempts);
+      ExportFindingsRequest first = request(server);
+      if (attempts == 2) {
+        assertThat(request(server)).isEqualTo(first);
+      }
     } finally {
       server.shutdown();
     }

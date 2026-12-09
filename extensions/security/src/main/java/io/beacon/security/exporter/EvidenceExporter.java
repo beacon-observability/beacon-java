@@ -163,6 +163,11 @@ public final class EvidenceExporter implements AutoCloseable {
     return true;
   }
 
+  /** Remote wire budget, or zero when the SBOM transport is disabled or invalid. */
+  public int sbomMaxBatchBytes() {
+    return remote.sbomMaxBatchBytes();
+  }
+
   public long dropped() {
     return dropped.get();
   }

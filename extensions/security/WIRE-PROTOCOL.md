@@ -53,9 +53,10 @@ configuration, without starting a remote worker.
 Both transports identify the producer with `beacon-java/<version>` in the User-Agent.
 Errors do not echo configured secrets. `tls.ca_file` accepts a PEM trust bundle; mTLS requires
 both a PEM client certificate (optionally followed by its chain) and unencrypted PEM PKCS#8 key.
-Security's copy of process command metadata redacts exporter header/endpoint JVM arguments,
-including standard OTLP header arguments, while retaining attribute types and array positions.
-This does not mutate the SDK Resource used by other signals.
+Security findings and SBOM omit `process.command_args` and `process.command_line` by default:
+application arguments can contain credentials unrelated to exporter configuration. Other Resource
+attributes retain their types and array positions. This does not mutate the SDK Resource used by
+other signals.
 
 Service identity and typed attributes come from the final SDK Resource. Producer build identity
 and Security instrumentation scope are separate. Exact event nanoseconds and invocation trace/span
@@ -72,8 +73,9 @@ findings. Default `no_evidence` filtering precedes admission and is not loss. Us
 Accepted records leave the pending set. Only explicitly retryable per-event rejections are retried,
 with unchanged IDs/content. Rejection counts, uniqueness and request membership are validated;
 malformed replies are not successful delivery. Transport retries have bounded attempts, jittered
-backoff, retry-hint handling and total elapsed time. Oversized finding batches split; an
-unsendable individual event/part is counted as loss rather than replayed indefinitely.
+backoff, retry-hint handling and total elapsed time. One-shot request bodies prevent OkHttp
+from silently replaying POSTs; each network attempt is owned and counted by the exporter. Oversized
+finding batches split; an unsendable individual event/part is counted as loss rather than replayed indefinitely.
 Generic gRPC `RESOURCE_EXHAUSTED` uses bounded backoff retries with unchanged payloads;
 only an explicit message-size error from the pinned gRPC implementation triggers splitting.
 
@@ -81,7 +83,10 @@ All SBOM parts share a collection ID, collection time and mandatory hash of the 
 multiset. Canonicalization uses unsigned UTF-8 sorting, exact escaping, optional hash presence,
 and duplicate retention; unpaired surrogates are rejected. Metadata identity hashes are distinct
 from artifact digests. Parts fit the complete protobuf envelope and retained local JSON budget.
-Failed collections never publish successful empty inventories.
+Failed collections never publish successful empty inventories. Local CycloneDX writes and component
+resolution precede export batching and continue if batching fails. Wire-size limits apply only when
+the SBOM remote transport is active. Batching failures are logged and exposed separately as
+`last_export_failure_at` / `last_export_error_type` in inventory health; the next refresh retries.
 
 Shutdown flushes within `beacon.security.export.close.timeout.millis` (default 3000), then cancels
 requests/backoff and counts abandoned pending records once. OS DNS can outlive cancellation on a

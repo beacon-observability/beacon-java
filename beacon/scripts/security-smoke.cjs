@@ -105,6 +105,9 @@ function securityWire(bytes, path, tenant) {
     return [text(entry, 1), text(nested(entry, 2), 1)];
   }));
   assert.equal(resource['service.name'], 'beacon-security-smoke');
+  assert(!Object.hasOwn(resource, 'process.command_args'));
+  assert(!Object.hasOwn(resource, 'process.command_line'));
+  assert(!bytes.includes(Buffer.from('smoke-only-app-secret')));
   if (tenant !== 'default') assert.equal(resource['tenant.id'], tenant);
   assert.equal(text(nested(context, 3), 1), 'io.beacon.security');
   return (request.get(2) || []).map(bytes => {
@@ -309,6 +312,7 @@ async function verify(includeNoEvidence, tenant = 'default') {
       `-Dotel.resource.attributes=${tenant === 'default' ? '' : `tenant.id=${tenant}`}`,
       '-jar', fixture,
       '--server.port=0',
+      '--app-api-key=smoke-only-app-secret',
     ], {
       env: {
         ...exportEnvironment,

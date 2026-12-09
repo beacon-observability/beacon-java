@@ -49,6 +49,10 @@ final class RemoteExporter {
     sbom = new Channel(true);
   }
 
+  int sbomMaxBatchBytes() {
+    return sbom.transport == null ? 0 : sbom.settings.maxBytes;
+  }
+
   boolean emit(Map<String, Object> event) {
     boolean inventory = "beacon.security.sbom.inventory".equals(event.get("event_name"));
     Channel channel = inventory ? sbom : findings;

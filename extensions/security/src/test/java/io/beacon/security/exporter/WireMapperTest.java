@@ -16,6 +16,7 @@ import io.beacon.security.core.AttackEvidence;
 import io.beacon.security.core.SecurityState;
 import io.beacon.security.proto.v1.AttributeValue;
 import io.beacon.security.proto.v1.Finding;
+import io.beacon.security.proto.v1.KeyValue;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import java.io.IOException;
@@ -46,15 +47,8 @@ class WireMapperTest {
     WireMapper.configureResource(sdk);
     assertThat(WireMapper.context().toString()).doesNotContain("secret-fixture-key");
     assertThat(WireMapper.context().getResource().getAttributesList())
-        .anySatisfy(
-            row -> {
-              assertThat(row.getKey()).isEqualTo("process.command_args");
-              assertThat(row.getValue().getArrayValue().getValuesCount()).isEqualTo(3);
-              assertThat(row.getValue().getArrayValue().getValues(0).getStringValue())
-                  .isEqualTo("java");
-              assertThat(row.getValue().getArrayValue().getValues(2).getStringValue())
-                  .isEqualTo("app.jar");
-            });
+        .extracting(KeyValue::getKey)
+        .doesNotContain("process.command_args", "process.command_line");
     assertThat(sdk.get(args))
         .contains("-Dbeacon.security.exporter.headers=Authorization=Bearer secret-fixture-key");
   }

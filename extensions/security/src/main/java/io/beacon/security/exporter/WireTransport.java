@@ -43,6 +43,7 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import okio.BufferedSink;
 
 /** Security unary calls over the pinned Agent's existing OkHttp engine. */
 final class WireTransport implements AutoCloseable {
@@ -121,7 +122,7 @@ final class WireTransport implements AutoCloseable {
         new Request.Builder()
             .url(endpoint.toString())
             .header("User-Agent", USER_AGENT)
-            .post(RequestBody.create(bytes, grpc ? GRPC : PROTOBUF));
+            .post(oneShotBody(bytes, grpc ? GRPC : PROTOBUF));
     for (Map.Entry<String, String> header : settings.headers.entrySet()) {
       builder.header(header.getKey(), header.getValue());
     }
@@ -148,6 +149,31 @@ final class WireTransport implements AutoCloseable {
     } finally {
       active.compareAndSet(call, null);
     }
+  }
+
+  private static RequestBody oneShotBody(byte[] bytes, MediaType contentType) {
+    return new RequestBody() {
+      @Override
+      public MediaType contentType() {
+        return contentType;
+      }
+
+      @Override
+      public long contentLength() {
+        return bytes.length;
+      }
+
+      @Override
+      public boolean isOneShot() {
+        // Only RemoteExporter may retry, count attempts and apply backoff (including HTTP 503).
+        return true;
+      }
+
+      @Override
+      public void writeTo(BufferedSink sink) throws IOException {
+        sink.write(bytes);
+      }
+    };
   }
 
   private Result httpResponse(Response response) throws IOException {

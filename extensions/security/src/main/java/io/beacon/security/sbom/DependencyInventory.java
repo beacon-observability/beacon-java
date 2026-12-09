@@ -57,6 +57,13 @@ final class DependencyInventory {
 
   static List<Map<String, Object>> events(
       Map<String, Object> event, List<Map<String, Object>> dependencies) throws IOException {
+    return events(event, dependencies, 0);
+  }
+
+  static List<Map<String, Object>> events(
+      Map<String, Object> event, List<Map<String, Object>> dependencies, int wireMaximum)
+      throws IOException {
+    boolean remoteEnabled = wireMaximum > 0;
     Map<String, Object> envelope = Events.record(event);
     envelope.put("event_name", "beacon.security.sbom.inventory");
     envelope.put("part_index", Integer.MAX_VALUE);
@@ -72,9 +79,8 @@ final class DependencyInventory {
     envelope.put("_wire_event_id", collectionId + "-2147483646");
     // Reserve length-prefix growth around the nested snapshot/request. Each
     // component contributes its exact tag, length and serialized message bytes.
-    int wireOverhead = wireSize(envelope, emptyList()) + 10;
-    int wireMaximum = Settings.limit("beacon.security.exporter.batch.max_bytes", 1048576);
-    if (wireOverhead > wireMaximum) {
+    int wireOverhead = remoteEnabled ? wireSize(envelope, emptyList()) + 10 : 0;
+    if (remoteEnabled && wireOverhead > wireMaximum) {
       throw new IOException("dependency_snapshot_envelope_exceeds_wire_budget");
     }
     int maximum =
@@ -103,13 +109,13 @@ final class DependencyInventory {
               + CodedOutputStream.computeUInt32SizeNoTag(componentSize)
               + componentSize;
       if (bytes + size + (chunk.isEmpty() ? 0 : 1) > maximum
-          || wireBytes + wireSize > wireMaximum) {
+          || (remoteEnabled && wireBytes + wireSize > wireMaximum)) {
         chunk = new ArrayList<>();
         chunks.add(chunk);
         bytes = overhead;
         wireBytes = wireOverhead;
       }
-      if (wireOverhead + wireSize > wireMaximum) {
+      if (remoteEnabled && wireOverhead + wireSize > wireMaximum) {
         throw new IOException("dependency_snapshot_item_exceeds_wire_budget");
       }
       bytes += size + (chunk.isEmpty() ? 0 : 1);

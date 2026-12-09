@@ -53,7 +53,8 @@ public final class SecurityRuntime {
                 return queued;
               },
               SecurityConfiguration.applicationIdentity,
-              sbomConfig);
+              sbomConfig,
+              EXPORTER.sbomMaxBatchBytes());
       inventory.start();
     } else {
       EXPORTER.ledger().sbom(Values.map("status", "disabled"));

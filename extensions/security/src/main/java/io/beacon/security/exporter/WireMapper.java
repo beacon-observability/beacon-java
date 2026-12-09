@@ -32,7 +32,6 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,15 +42,6 @@ public final class WireMapper {
   private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
   private static final Pattern SPAN_ID = Pattern.compile("[0-9a-f]{16}");
   private static final Pattern SNAPSHOT_HASH = Pattern.compile("[0-9a-f]{64}");
-  private static final List<String> REDACTED_ARGUMENTS =
-      asList(
-          "-Dbeacon.security.exporter.headers=", "-Dbeacon.security.exporter.endpoint=",
-          "-Dbeacon.security.findings.exporter.endpoint=",
-              "-Dbeacon.security.sbom.exporter.endpoint=",
-          "-Dotel.exporter.otlp.headers=", "-Dotel.exporter.otlp.traces.headers=",
-          "-Dotel.exporter.otlp.metrics.headers=", "-Dotel.exporter.otlp.logs.headers=",
-          "-Dotel.exporter.otlp.endpoint=", "-Dotel.exporter.otlp.traces.endpoint=",
-          "-Dotel.exporter.otlp.metrics.endpoint=", "-Dotel.exporter.otlp.logs.endpoint=");
   private static final ObjectMapper JSON = new ObjectMapper();
   private static volatile Attributes resourceAttributes = Attributes.empty();
 
@@ -65,8 +55,14 @@ public final class WireMapper {
     Resource.Builder resource = Resource.newBuilder();
     Attributes attributes = resourceAttributes;
     attributes.forEach(
-        (key, value) ->
-            resource.addAttributes(keyValue(key.getKey(), resourceValue(key.getKey(), value))));
+        (key, value) -> {
+          // Command lines can contain arbitrary application credentials, not just exporter
+          // settings.
+          if (!key.getKey().equals("process.command_args")
+              && !key.getKey().equals("process.command_line")) {
+            resource.addAttributes(keyValue(key.getKey(), value));
+          }
+        });
     if (resource.getAttributesList().stream()
         .noneMatch(row -> row.getKey().equals("service.name"))) {
       resource.addAttributes(
@@ -117,32 +113,6 @@ public final class WireMapper {
       throw new IllegalArgumentException("invalid_resource_value");
     }
     return result.build();
-  }
-
-  private static Object resourceValue(String key, Object value) {
-    if (!key.startsWith("process.command")) {
-      return value;
-    }
-    if (value instanceof List) {
-      List<Object> arguments = new ArrayList<>();
-      for (Object argument : (List<?>) value) {
-        arguments.add(argument instanceof String ? redactCommand((String) argument) : argument);
-      }
-      return arguments;
-    }
-    return value instanceof String ? redactCommand((String) value) : value;
-  }
-
-  private static String redactCommand(String value) {
-    for (String prefix : REDACTED_ARGUMENTS) {
-      if (value.startsWith(prefix)) {
-        return prefix + "<redacted>";
-      }
-      if (value.contains(prefix)) {
-        return "<redacted process command>";
-      }
-    }
-    return value;
   }
 
   private static KeyValue keyValue(String key, Object value) {

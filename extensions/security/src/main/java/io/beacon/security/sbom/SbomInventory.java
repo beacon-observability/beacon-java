@@ -7,7 +7,6 @@ package io.beacon.security.sbom;
 
 import static io.beacon.security.core.Values.map;
 import static java.util.Arrays.asList;
-import static java.util.Collections.emptyList;
 import static java.util.Collections.emptyMap;
 import static java.util.Collections.singletonList;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -64,6 +63,7 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
   private final Predicate<Map<String, Object>> enqueueEvent;
   private final ObjectMapper json = new ObjectMapper();
   private final Path output;
+  private final int wireMaxBytes;
   private final boolean localOutputEnabled =
       Settings.enabled("beacon.security.local-output.enabled", false);
   private final boolean packageOutput;
@@ -90,6 +90,8 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
   private boolean retrySnapshot;
   private volatile long lastFailure;
   private volatile String lastErrorType;
+  private volatile long lastExportFailure;
+  private volatile String lastExportErrorType;
   private boolean awaitingApplication;
   private final int refreshSeconds = Settings.limit("beacon.security.sbom.refresh.seconds", 300);
   private final long resendMillis;
@@ -116,6 +118,16 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
       Predicate<Map<String, Object>> enqueueEvent,
       Map<String, String> identity,
       DeclarativeConfigProperties sbomConfig) {
+    this(instrumentation, enqueueEvent, identity, sbomConfig, 0);
+  }
+
+  public SbomInventory(
+      Instrumentation instrumentation,
+      Predicate<Map<String, Object>> enqueueEvent,
+      Map<String, String> identity,
+      DeclarativeConfigProperties sbomConfig,
+      int wireMaxBytes) {
+    this.wireMaxBytes = wireMaxBytes;
     this.identity = new LinkedHashMap<>(identity);
     this.instrumentation = instrumentation;
     this.enqueueEvent = event -> enqueueEvent.test(Events.record(event));
@@ -320,7 +332,10 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
                 : refreshedAt == 0 ? "initializing" : "ok",
         "last_refresh_at", refreshedAt == 0 ? null : Events.timestamp(refreshedAt),
         "last_failure_at", lastFailure == 0 ? null : Events.timestamp(lastFailure),
-        "last_error_type", lastErrorType);
+        "last_error_type", lastErrorType,
+        "last_export_failure_at",
+            lastExportFailure == 0 ? null : Events.timestamp(lastExportFailure),
+        "last_export_error_type", lastExportErrorType);
   }
 
   private void refreshSafely() {
@@ -398,26 +413,16 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
         purls.computeIfAbsent(component.purl, key -> new ArrayList<>()).add(component.ref);
       }
     }
+    // Persist the local snapshot before constructing any remote envelope or applying its budget.
+    if (localOutputEnabled) {
+      writeLocalDocument(records, purls);
+    }
     List<Map<String, Object>> dependencies = DependencyInventory.dependencies(records.values());
     String fingerprint = Component.digest(json.writeValueAsBytes(dependencies));
     boolean shouldEnqueue =
         retrySnapshot
             || !fingerprint.equals(enqueuedFingerprint)
             || collectedUptimeMillis - enqueuedUptimeMillis >= resendMillis;
-    List<Map<String, Object>> inventoryEvents =
-        shouldEnqueue
-            ? DependencyInventory.events(
-                map(
-                    "event_name",
-                    "beacon.security.sbom.inventory",
-                    "observed_at",
-                    Events.timestamp(collectedAt),
-                    "started_at",
-                    Events.timestamp(runtime.getStartTime()),
-                    "uptime_ms",
-                    collectedUptimeMillis),
-                dependencies)
-            : emptyList();
     Map<String, Map<String, Object>> resolved = new HashMap<>();
     Map<String, Map<String, Object>> metadata = new HashMap<>();
     for (Map.Entry<String, String> entry : locations.entrySet()) {
@@ -429,9 +434,6 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
                 entry.getValue(),
                 key -> Collections.unmodifiableMap(DependencyInventory.dependency(record))));
       }
-    }
-    if (localOutputEnabled) {
-      writeLocalDocument(records, purls);
     }
     String failure = null;
     for (String reason : reasons) {
@@ -454,14 +456,36 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
       published = Collections.unmodifiableMap(resolved);
       refreshedAt = collectedAt;
       if (shouldEnqueue) {
-        boolean accepted = true;
-        for (Map<String, Object> event : inventoryEvents) {
-          accepted &= enqueueEvent.test(event);
-        }
-        retrySnapshot = !accepted;
-        if (accepted) {
-          enqueuedFingerprint = fingerprint;
-          enqueuedUptimeMillis = collectedUptimeMillis;
+        try {
+          List<Map<String, Object>> inventoryEvents =
+              DependencyInventory.events(
+                  map(
+                      "event_name",
+                      "beacon.security.sbom.inventory",
+                      "observed_at",
+                      Events.timestamp(collectedAt),
+                      "started_at",
+                      Events.timestamp(runtime.getStartTime()),
+                      "uptime_ms",
+                      collectedUptimeMillis),
+                  dependencies,
+                  wireMaxBytes);
+          boolean accepted = true;
+          for (Map<String, Object> event : inventoryEvents) {
+            accepted &= enqueueEvent.test(event);
+          }
+          retrySnapshot = !accepted;
+          if (accepted) {
+            enqueuedFingerprint = fingerprint;
+            enqueuedUptimeMillis = collectedUptimeMillis;
+            lastExportErrorType = null;
+          }
+        } catch (IOException error) {
+          retrySnapshot = true;
+          lastExportFailure = collectedAt;
+          lastExportErrorType = error.getClass().getSimpleName();
+          logger.log(
+              WARNING, "[BeaconSecurity] SBOM export batching failed: {0}", lastExportErrorType);
         }
       }
     } else {

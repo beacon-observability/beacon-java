@@ -114,11 +114,14 @@ class DbComponentAliasMappingTest {
           @Override
           public void close() {}
         };
+    char kelvinSign = 0x212a;
     logger.addHandler(handler);
     try {
       DbComponentAliasMapping mapping =
           DbComponentAliasMapping.parse(
-              "postgres=hidden-alias,POSTGRESQL=other-hidden-alias,\u212A=hidden-fold,"
+              "postgres=hidden-alias,POSTGRESQL=other-hidden-alias,"
+                  + kelvinSign
+                  + "=hidden-fold,"
                   + " bad\u0000key=hidden-control,redis=Orders Cache");
       assertThat(mapping.resolve("REDIS", null)).isEqualTo("Orders Cache");
       assertThat(mapping.resolve("postgres", null)).isNull();

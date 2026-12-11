@@ -249,17 +249,18 @@ class DbComponentAliasSmokeTest {
 
   private static void assertDatabaseSpan(
       Map<Endpoint, ExportedSpan> selected, String scope, Span span, List<KeyValue> resource) {
-    String operation =
-        switch (scope) {
-          case "io.opentelemetry.jdbc" -> "SELECT";
-          case "io.opentelemetry.jedis-3.0", "io.opentelemetry.lettuce-5.1" -> "GET";
-          default -> "";
-        };
-    if (operation.isEmpty()) {
-      return;
-    }
     Map<String, AnyValue> attributes = attributes(span.getAttributesList());
-    if (!operation.equals(text(attributes, "db.operation.name"))) {
+    boolean fixtureOperation =
+        switch (scope) {
+          case "io.opentelemetry.jdbc" -> {
+            String query = text(attributes, "db.query.text");
+            yield query != null && query.contains("beacon_alias_probe");
+          }
+          case "io.opentelemetry.jedis-3.0", "io.opentelemetry.lettuce-5.1" ->
+              "GET".equals(text(attributes, "db.operation.name"));
+          default -> false;
+        };
+    if (!fixtureOperation) {
       return;
     }
     assertThat(span.getKind()).isEqualTo(SpanKind.SPAN_KIND_CLIENT);
@@ -267,9 +268,11 @@ class DbComponentAliasSmokeTest {
     assertThat(text(attributes(resource), "service.name")).isEqualTo(SERVICE_NAME);
     assertThat(text(attributes, "server.address")).isNotBlank();
     int port = Math.toIntExact(attributes.get("server.port").getIntValue());
-    // Local socket ports vary between fixture runs.
+    // Socket port and thread bookkeeping are process-specific.
     attributes.remove("network.local.port");
     attributes.remove("net.sock.host.port");
+    attributes.remove("thread.id");
+    attributes.remove("thread.name");
     var endpoint = new Endpoint(scope.substring("io.opentelemetry.".length()), port);
     assertThat(selected.put(endpoint, new ExportedSpan(span.getName(), attributes)))
         .as("one operation per probe and endpoint %s", endpoint)

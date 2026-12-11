@@ -25,7 +25,7 @@ public class DbComponentAliasSmokeApplication {
   private static void queryPostgres(String url, String user, String password) throws SQLException {
     try (var connection = DriverManager.getConnection(url, user, password);
         var statement = connection.createStatement();
-        var rows = statement.executeQuery("SELECT 12345")) {
+        var rows = statement.executeQuery("SELECT 12345 AS beacon_alias_probe")) {
       if (!rows.next() || rows.getInt(1) != 12345) {
         throw new IllegalStateException("Unexpected PostgreSQL result");
       }

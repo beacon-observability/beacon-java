@@ -15,6 +15,7 @@ Download the [latest stable Beacon Java release](https://github.com/beacon-obser
 - [Contributing guide](CONTRIBUTING.md)
 - [CI and initial launch checklist](beacon/CI.md)
 - [Automatic text log correlation for Logback and Log4j](beacon/LOGGING.md)
+- [Database component aliases for JDBC, Jedis, and Lettuce](beacon/TRACE-DB-COMPONENT-ALIAS.md)
 - [Beacon Security for Java](extensions/security/README.md)
 - [Shared Beacon Security specification](https://github.com/beacon-observability/beacon-spec/blob/main/SECURITY-SPEC.md)
 

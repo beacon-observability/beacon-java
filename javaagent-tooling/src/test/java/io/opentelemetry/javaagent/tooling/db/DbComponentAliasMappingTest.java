@@ -16,10 +16,9 @@ import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.sdk.trace.ReadableSpan;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -82,19 +81,20 @@ class DbComponentAliasMappingTest {
 
   @Test
   void normalizesEveryDatabaseSystemAliasFromTheSharedTable() throws IOException {
-    Iterator<Map.Entry<String, JsonNode>> aliases =
-        vectors().path("system_aliases").properties().iterator();
-    aliases.forEachRemaining(
-        entry -> {
-          String legacy = entry.getKey();
-          String stable = entry.getValue().asText();
-          assertThat(DbComponentAliasMapping.parse(legacy + "=Alias").resolve(stable, null))
-              .as("legacy configuration key %s", legacy)
-              .isEqualTo("Alias");
-          assertThat(DbComponentAliasMapping.parse(stable + "=Alias").resolve(null, legacy))
-              .as("legacy span value %s", legacy)
-              .isEqualTo("Alias");
-        });
+    vectors()
+        .path("system_aliases")
+        .properties()
+        .forEach(
+            entry -> {
+              String legacy = entry.getKey();
+              String stable = entry.getValue().asText();
+              assertThat(DbComponentAliasMapping.parse(legacy + "=Alias").resolve(stable, null))
+                  .as("legacy configuration key %s", legacy)
+                  .isEqualTo("Alias");
+              assertThat(DbComponentAliasMapping.parse(stable + "=Alias").resolve(null, legacy))
+                  .as("legacy span value %s", legacy)
+                  .isEqualTo("Alias");
+            });
   }
 
   @Test
@@ -137,9 +137,11 @@ class DbComponentAliasMappingTest {
   }
 
   private static JsonNode vectors() throws IOException {
-    return new ObjectMapper()
-        .readTree(
-            requireNonNull(
-                DbComponentAliasMappingTest.class.getResource("/trace-db-service-mapping.json")));
+    try (InputStream resource =
+        requireNonNull(
+            DbComponentAliasMappingTest.class.getResourceAsStream(
+                "/trace-db-service-mapping.json"))) {
+      return new ObjectMapper().readTree(resource);
+    }
   }
 }

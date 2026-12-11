@@ -5,13 +5,15 @@
 
 package io.opentelemetry.javaagent.tooling.db;
 
+import static java.util.Collections.emptyMap;
+import static java.util.logging.Level.WARNING;
+
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 import javax.annotation.Nullable;
@@ -27,7 +29,7 @@ final class DbComponentAliasMapping {
 
   static DbComponentAliasMapping parse(@Nullable String config) {
     if (config == null || trimAsciiWhitespace(config).isEmpty()) {
-      return new DbComponentAliasMapping(Collections.emptyMap());
+      return new DbComponentAliasMapping(emptyMap());
     }
 
     Map<String, String> aliases = new HashMap<>();
@@ -62,7 +64,7 @@ final class DbComponentAliasMapping {
 
     if (malformed > 0 || !conflicts.isEmpty()) {
       logger.log(
-          Level.WARNING,
+          WARNING,
           "BEACON_TRACE_DB_SERVICE_MAPPING ignored {0} malformed entries and {1} conflicting"
               + " database system keys",
           new Object[] {malformed, conflicts.size()});

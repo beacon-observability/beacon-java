@@ -65,7 +65,7 @@ final class DbComponentAliasMapping {
     if (malformed > 0 || !conflicts.isEmpty()) {
       logger.log(
           WARNING,
-          "BEACON_TRACE_DB_SERVICE_MAPPING ignored {0} malformed entries and {1} conflicting"
+          "BEACON_SERVICE_MAPPING ignored {0} malformed entries and {1} conflicting"
               + " database system keys",
           new Object[] {malformed, conflicts.size()});
     }

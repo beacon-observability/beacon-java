@@ -27,7 +27,7 @@ public final class DbComponentAliasCustomizerProvider
 
   private static final String PROCESSOR_NAME = "beacon_db_component_alias";
   private static final DbComponentAliasMapping MAPPING =
-      DbComponentAliasMapping.parse(System.getenv("BEACON_TRACE_DB_SERVICE_MAPPING"));
+      DbComponentAliasMapping.parse(System.getenv("BEACON_SERVICE_MAPPING"));
 
   @Override
   public void customize(AutoConfigurationCustomizer customizer) {

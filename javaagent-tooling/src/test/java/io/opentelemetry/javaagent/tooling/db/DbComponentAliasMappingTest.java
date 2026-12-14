@@ -33,7 +33,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 class DbComponentAliasMappingTest {
 
   // Vendored unchanged from beacon-observability/beacon-spec at
-  // 461017d278b84062f3c3f52d3668768b3f011072 (test-vectors/trace-db-service-mapping.json).
+  // e694414ac9364ad7ac9c9dc892d1b7bb31f1677d (test-vectors/trace-db-service-mapping.json).
   @ParameterizedTest(name = "{0}")
   @MethodSource("cases")
   void conformsToSharedVectors(String name, JsonNode testCase) {
@@ -127,7 +127,7 @@ class DbComponentAliasMappingTest {
       assertThat(mapping.resolve("postgres", null)).isNull();
       assertThat(messages)
           .containsExactly(
-              "BEACON_TRACE_DB_SERVICE_MAPPING ignored 2 malformed entries and 1 conflicting"
+              "BEACON_SERVICE_MAPPING ignored 2 malformed entries and 1 conflicting"
                   + " database system keys");
     } finally {
       logger.removeHandler(handler);

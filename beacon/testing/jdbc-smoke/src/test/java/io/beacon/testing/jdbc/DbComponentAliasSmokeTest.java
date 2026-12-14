@@ -177,7 +177,7 @@ class DbComponentAliasSmokeTest {
     if (enabled) {
       builder
           .environment()
-          .put("BEACON_TRACE_DB_SERVICE_MAPPING", " POSTGRES = Orders DB ,redis=Orders Cache");
+          .put("BEACON_SERVICE_MAPPING", " POSTGRES = Orders DB ,redis=Orders Cache");
     }
     if (declarative) {
       Path config = directory.resolve("otel.yaml");

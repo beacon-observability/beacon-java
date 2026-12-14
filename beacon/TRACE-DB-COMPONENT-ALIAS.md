@@ -1,9 +1,9 @@
 # Database component aliases
 
-Set `BEACON_TRACE_DB_SERVICE_MAPPING` before starting the Beacon Java agent.
+Set `BEACON_SERVICE_MAPPING` before starting the Beacon Java agent.
 
 ```sh
-export BEACON_TRACE_DB_SERVICE_MAPPING='postgresql=orders-db,redis=orders-cache'
+export BEACON_SERVICE_MAPPING='postgresql=orders-db,redis=orders-cache'
 java -javaagent:/path/to/beacon-javaagent.jar -jar app.jar
 ```
 
@@ -14,7 +14,7 @@ reported by count at startup, and valid rules for other keys still apply.
 
 The agent uses the first nonblank string from `db.system.name` and `db.system`, in that order.
 The agent normalizes the selected system and the configured keys using the
-[pinned Beacon specification](https://github.com/beacon-observability/beacon-spec/blob/461017d278b84062f3c3f52d3668768b3f011072/spec/trace-db-service-mapping.md).
+[pinned Beacon specification](https://github.com/beacon-observability/beacon-spec/blob/e694414ac9364ad7ac9c9dc892d1b7bb31f1677d/spec/trace-db-service-mapping.md).
 For example, `postgres` and `postgresql` select the same rule.
 
 | Java agent instrumentation | Versions and spans |

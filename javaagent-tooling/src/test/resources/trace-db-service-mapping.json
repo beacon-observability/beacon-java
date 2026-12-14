@@ -27,7 +27,11 @@
       "attributes": {
         "db.system.name": "microsoft.sql_server"
       },
-      "expected_alias": "orders-db"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "orders-db"
+        }
+      }
     },
     {
       "name": "Legacy SQL Server",
@@ -37,7 +41,11 @@
       "attributes": {
         "db.system": "mssql"
       },
-      "expected_alias": "orders-db"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "orders-db"
+        }
+      }
     },
     {
       "name": "Dual-emitted SQL Server",
@@ -48,7 +56,11 @@
         "db.system.name": "microsoft.sql_server",
         "db.system": "mssql"
       },
-      "expected_alias": "orders-db"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "orders-db"
+        }
+      }
     },
     {
       "name": "Unmatched stable value wins",
@@ -59,7 +71,9 @@
         "db.system.name": "mysql",
         "db.system": "postgres"
       },
-      "expected_alias": null
+      "expected": {
+        "attributes": {}
+      }
     },
     {
       "name": "ASCII blank stable value falls back",
@@ -70,7 +84,11 @@
         "db.system.name": " \t\r\n\u000b\f",
         "db.system": "postgres"
       },
-      "expected_alias": "orders-db"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "orders-db"
+        }
+      }
     },
     {
       "name": "Missing stable value falls back",
@@ -80,7 +98,11 @@
       "attributes": {
         "db.system": "POSTGRES"
       },
-      "expected_alias": "orders-db"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "orders-db"
+        }
+      }
     },
     {
       "name": "Non-string stable value falls back",
@@ -91,7 +113,11 @@
         "db.system.name": 42,
         "db.system": "postgres"
       },
-      "expected_alias": "orders-db"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "orders-db"
+        }
+      }
     },
     {
       "name": "Non-ASCII whitespace counts as a value",
@@ -102,7 +128,9 @@
         "db.system.name": "\u00a0",
         "db.system": "postgres"
       },
-      "expected_alias": null
+      "expected": {
+        "attributes": {}
+      }
     },
     {
       "name": "Missing database system",
@@ -110,7 +138,9 @@
       "supported": true,
       "span_kind": "CLIENT",
       "attributes": {},
-      "expected_alias": null
+      "expected": {
+        "attributes": {}
+      }
     },
     {
       "name": "Peer name resolved by endpoint rule",
@@ -121,7 +151,11 @@
         "db.system.name": "postgresql",
         "peer.service": "billing-db"
       },
-      "expected_alias": "orders-db"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "orders-db"
+        }
+      }
     },
     {
       "name": "No peer name resolved",
@@ -131,7 +165,11 @@
       "attributes": {
         "db.system.name": "postgresql"
       },
-      "expected_alias": "orders-db"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "orders-db"
+        }
+      }
     },
     {
       "name": "Unsupported instrumentation",
@@ -141,7 +179,9 @@
       "attributes": {
         "db.system.name": "postgresql"
       },
-      "expected_alias": null
+      "expected": {
+        "attributes": {}
+      }
     },
     {
       "name": "Non-client span",
@@ -151,7 +191,9 @@
       "attributes": {
         "db.system.name": "postgresql"
       },
-      "expected_alias": null
+      "expected": {
+        "attributes": {}
+      }
     },
     {
       "name": "Unset configuration",
@@ -161,7 +203,9 @@
       "attributes": {
         "db.system.name": "postgresql"
       },
-      "expected_alias": null
+      "expected": {
+        "attributes": {}
+      }
     },
     {
       "name": "Blank configuration",
@@ -171,7 +215,9 @@
       "attributes": {
         "db.system.name": "postgresql"
       },
-      "expected_alias": null
+      "expected": {
+        "attributes": {}
+      }
     },
     {
       "name": "Identical normalized rules",
@@ -181,7 +227,11 @@
       "attributes": {
         "db.system.name": "postgresql"
       },
-      "expected_alias": "Orders DB"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "Orders DB"
+        }
+      }
     },
     {
       "name": "Conflict after normalization",
@@ -191,7 +241,9 @@
       "attributes": {
         "db.system.name": "postgresql"
       },
-      "expected_alias": null
+      "expected": {
+        "attributes": {}
+      }
     },
     {
       "name": "Valid rule after conflict and malformed entries",
@@ -201,7 +253,11 @@
       "attributes": {
         "db.system.name": "redis"
       },
-      "expected_alias": "orders-cache"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "orders-cache"
+        }
+      }
     },
     {
       "name": "Ignore entries with multiple equals",
@@ -211,7 +267,11 @@
       "attributes": {
         "db.system.name": "postgresql"
       },
-      "expected_alias": "orders-db"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "orders-db"
+        }
+      }
     },
     {
       "name": "Ignore control characters in alias",
@@ -221,7 +281,11 @@
       "attributes": {
         "db.system.name": "postgresql"
       },
-      "expected_alias": "orders-db"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "orders-db"
+        }
+      }
     },
     {
       "name": "Removed legacy value has no implicit replacement",
@@ -231,7 +295,9 @@
       "attributes": {
         "db.system.name": "intersystems.cache"
       },
-      "expected_alias": null
+      "expected": {
+        "attributes": {}
+      }
     },
     {
       "name": "Lookup does not chain",
@@ -241,7 +307,11 @@
       "attributes": {
         "db.system.name": "postgresql"
       },
-      "expected_alias": "redis"
+      "expected": {
+        "attributes": {
+          "db.system.alias": "redis"
+        }
+      }
     }
   ]
 }

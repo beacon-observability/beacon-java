@@ -33,7 +33,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 class DbComponentAliasMappingTest {
 
   // Vendored unchanged from beacon-observability/beacon-spec at
-  // e694414ac9364ad7ac9c9dc892d1b7bb31f1677d (test-vectors/trace-db-service-mapping.json).
+  // f261913dfae2778f49f8aa7d4235555c430944b4 (test-vectors/trace-db-service-mapping.json).
   @ParameterizedTest(name = "{0}")
   @MethodSource("cases")
   void conformsToSharedVectors(String name, JsonNode testCase) {
@@ -70,12 +70,11 @@ class DbComponentAliasMappingTest {
                 }
               });
       span.end();
+      JsonNode expectedAttributes = testCase.required("expected").required("attributes");
+      assertThat(expectedAttributes.isObject()).isTrue();
       assertThat(
-              ((ReadableSpan) span)
-                  .toSpanData()
-                  .getAttributes()
-                  .get(stringKey("beacon.db.component.alias")))
-          .isEqualTo(testCase.path("expected_alias").asText(null));
+              ((ReadableSpan) span).toSpanData().getAttributes().get(stringKey("db.system.alias")))
+          .isEqualTo(expectedAttributes.path("db.system.alias").asText(null));
     }
   }
 

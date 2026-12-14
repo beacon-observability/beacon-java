@@ -35,8 +35,7 @@ final class DbComponentAliasSpanProcessor implements ExtendedSpanProcessor {
 
   private static final AttributeKey<String> DB_SYSTEM_NAME = stringKey("db.system.name");
   private static final AttributeKey<String> DB_SYSTEM = stringKey("db.system");
-  private static final AttributeKey<String> DB_COMPONENT_ALIAS =
-      stringKey("beacon.db.component.alias");
+  private static final AttributeKey<String> DB_SYSTEM_ALIAS = stringKey("db.system.alias");
 
   private final DbComponentAliasMapping mapping;
 
@@ -53,7 +52,7 @@ final class DbComponentAliasSpanProcessor implements ExtendedSpanProcessor {
 
     String alias = mapping.resolve(span.getAttribute(DB_SYSTEM_NAME), span.getAttribute(DB_SYSTEM));
     if (alias != null) {
-      span.setAttribute(DB_COMPONENT_ALIAS, alias);
+      span.setAttribute(DB_SYSTEM_ALIAS, alias);
     }
   }
 

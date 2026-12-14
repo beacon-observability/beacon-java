@@ -32,7 +32,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 class DbComponentAliasSmokeTest {
 
-  private static final String ALIAS_ATTRIBUTE = "beacon.db.component.alias";
+  private static final String ALIAS_ATTRIBUTE = "db.system.alias";
   private static final String SERVICE_NAME = "beacon-db-alias-smoke";
   private static final String SEMCONV = "database/dup,service.peer/dup";
   private static final int REDIS_PORT = 6379;

@@ -19,8 +19,8 @@ import java.util.Set;
 
 final class DbComponentAliasSpanProcessor implements ExtendedSpanProcessor {
 
-  // Agent scopes from JdbcInstrumenterFactory, the Jedis and Lettuce singletons, and
-  // LettuceTelemetry (used by the Lettuce 5.1 agent's TracingHolder).
+  // Agent scopes from JdbcInstrumenterFactory, the Jedis and Lettuce singletons,
+  // LettuceTelemetry, and the MongoDB 4.0 agent's MongoInstrumentationSingletons.
   private static final Set<String> SUPPORTED_SCOPES =
       new HashSet<>(
           asList(
@@ -31,7 +31,8 @@ final class DbComponentAliasSpanProcessor implements ExtendedSpanProcessor {
               "io.opentelemetry.jedis-4.0",
               "io.opentelemetry.lettuce-4.0",
               "io.opentelemetry.lettuce-5.0",
-              "io.opentelemetry.lettuce-5.1"));
+              "io.opentelemetry.lettuce-5.1",
+              "io.opentelemetry.mongo-4.0"));
 
   private static final AttributeKey<String> DB_SYSTEM_NAME = stringKey("db.system.name");
   private static final AttributeKey<String> DB_SYSTEM = stringKey("db.system");

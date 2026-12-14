@@ -5,10 +5,13 @@
 
 package io.beacon.testing.jdbc;
 
+import com.mongodb.client.MongoClients;
+import com.mongodb.client.model.ReplaceOptions;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import org.bson.Document;
 import redis.clients.jedis.Jedis;
 
 public class DbComponentAliasSmokeApplication {
@@ -20,6 +23,7 @@ public class DbComponentAliasSmokeApplication {
     String redisHost = args[4];
     queryRedis(redisHost, Integer.parseInt(args[5]));
     queryRedis(redisHost, Integer.parseInt(args[6]));
+    queryMongo(args[7]);
   }
 
   private static void queryPostgres(String url, String user, String password) throws SQLException {
@@ -41,6 +45,19 @@ public class DbComponentAliasSmokeApplication {
       connection.sync().get("beacon-component-alias");
     } finally {
       lettuce.shutdown();
+    }
+  }
+
+  private static void queryMongo(String uri) {
+    try (var client = MongoClients.create(uri)) {
+      var collection = client.getDatabase("beacon_smoke").getCollection("alias_probe");
+      var filter = new Document("_id", "order-1");
+      collection.replaceOne(
+          filter, new Document(filter).append("order", 12345), new ReplaceOptions().upsert(true));
+      var result = collection.find(filter).first();
+      if (result == null || result.getInteger("order") != 12345) {
+        throw new IllegalStateException("Unexpected MongoDB result");
+      }
     }
   }
 

@@ -46,7 +46,7 @@ class DbComponentAliasMappingTest {
       String scope =
           testCase.path("supported").asBoolean()
               ? "io.opentelemetry.jdbc"
-              : "io.opentelemetry.mongodb-3.1";
+              : "io.opentelemetry.mongo-3.1";
       Span span =
           provider
               .get(scope)

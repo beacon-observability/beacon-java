@@ -4,8 +4,9 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Unreleased
 
-- Add opt-in [database component aliases](TRACE-DB-COMPONENT-ALIAS.md) for JDBC, Jedis, and Lettuce
-  client spans via `BEACON_SERVICE_MAPPING`. Matching spans include `db.system.alias`.
+- Add opt-in [database component aliases](TRACE-DB-COMPONENT-ALIAS.md) for JDBC, Jedis, Lettuce, and
+  MongoDB Java driver 4.0+ client spans via `BEACON_SERVICE_MAPPING`. Matching spans include
+  `db.system.alias`.
 - **Breaking:** HTTP Profiling uploads now emit `service.name`, `deployment.environment.name`, and
   `service.version` in place of `service`, `env`, and `version`. Before upgrading, verify that
   your receiver accepts the standard keys and set `deployment.environment.name` for environment

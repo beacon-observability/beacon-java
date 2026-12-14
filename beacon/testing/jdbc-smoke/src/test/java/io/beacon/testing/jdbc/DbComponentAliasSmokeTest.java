@@ -36,6 +36,7 @@ class DbComponentAliasSmokeTest {
   private static final String SERVICE_NAME = "beacon-db-alias-smoke";
   private static final String SEMCONV = "database/dup,service.peer/dup";
   private static final int REDIS_PORT = 6379;
+  private static final int MONGO_PORT = 27017;
 
   @TempDir Path directory;
 
@@ -44,9 +45,11 @@ class DbComponentAliasSmokeTest {
     try (var postgresHit = new PostgreSQLContainer("postgres:16.15");
         var postgresMiss = new PostgreSQLContainer("postgres:16.15");
         var redisHit = new GenericContainer<>("redis:6.2.3-alpine").withExposedPorts(REDIS_PORT);
-        var redisMiss = new GenericContainer<>("redis:6.2.3-alpine").withExposedPorts(REDIS_PORT)) {
-      Startables.deepStart(postgresHit, postgresMiss, redisHit, redisMiss).join();
+        var redisMiss = new GenericContainer<>("redis:6.2.3-alpine").withExposedPorts(REDIS_PORT);
+        var mongo = new GenericContainer<>("mongo:7.0.28").withExposedPorts(MONGO_PORT)) {
+      Startables.deepStart(postgresHit, postgresMiss, redisHit, redisMiss, mongo).join();
 
+      int mongoPort = mongo.getMappedPort(MONGO_PORT);
       List<String> arguments =
           List.of(
               postgresHit.getJdbcUrl(),
@@ -55,7 +58,8 @@ class DbComponentAliasSmokeTest {
               postgresHit.getPassword(),
               redisHit.getHost(),
               redisHit.getMappedPort(REDIS_PORT).toString(),
-              redisMiss.getMappedPort(REDIS_PORT).toString());
+              redisMiss.getMappedPort(REDIS_PORT).toString(),
+              "mongodb://" + mongo.getHost() + ":" + mongoPort);
       int postgresHitPort = postgresHit.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT);
       int postgresMissPort = postgresMiss.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT);
       int redisHitPort = redisHit.getMappedPort(REDIS_PORT);
@@ -100,6 +104,8 @@ class DbComponentAliasSmokeTest {
             spans, "lettuce-5.1", redisHitPort, "redis", null, mapped ? "Orders Cache" : null);
         assertEndpoint(
             spans, "lettuce-5.1", redisMissPort, "redis", null, mapped ? "Orders Cache" : null);
+        assertEndpoint(
+            spans, "mongo-4.0", mongoPort, "mongodb", null, mapped ? "orders-mongo" : null);
       }
 
       for (var entry : disabled.entrySet()) {
@@ -177,7 +183,9 @@ class DbComponentAliasSmokeTest {
     if (enabled) {
       builder
           .environment()
-          .put("BEACON_SERVICE_MAPPING", " POSTGRES = Orders DB ,redis=Orders Cache");
+          .put(
+              "BEACON_SERVICE_MAPPING",
+              " POSTGRES = Orders DB ,redis=Orders Cache,mongodb=orders-mongo");
     }
     if (declarative) {
       Path config = directory.resolve("otel.yaml");
@@ -233,7 +241,9 @@ class DbComponentAliasSmokeTest {
           }
         }
       }
-      assertThat(selected).as("exported JDBC, Jedis and Lettuce operations in %s", mode).hasSize(6);
+      assertThat(selected)
+          .as("exported JDBC, Jedis, Lettuce, and MongoDB operations in %s", mode)
+          .hasSize(7);
       return selected;
     } finally {
       if (application != null && application.isAlive()) {
@@ -258,6 +268,9 @@ class DbComponentAliasSmokeTest {
           }
           case "io.opentelemetry.jedis-3.0", "io.opentelemetry.lettuce-5.1" ->
               "GET".equals(text(attributes, "db.operation.name"));
+          case "io.opentelemetry.mongo-4.0" ->
+              "find".equals(text(attributes, "db.operation.name"))
+                  && "alias_probe".equals(text(attributes, "db.collection.name"));
           default -> false;
         };
     if (!fixtureOperation) {

@@ -15,6 +15,9 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
   cross-language vectors, complete-collection hashes, bounded retries and cancellable workers.
   See [Security transport migration](../extensions/security/WIRE-PROTOCOL.md).
 
+- Add opt-in [database component aliases](TRACE-DB-COMPONENT-ALIAS.md) for JDBC, Jedis, Lettuce, and
+  MongoDB Java driver 4.0+ client spans via `BEACON_SERVICE_MAPPING`. Matching spans include
+  `db.system.alias`.
 - **Breaking:** HTTP Profiling uploads now emit `service.name`, `deployment.environment.name`, and
   `service.version` in place of `service`, `env`, and `version`. Before upgrading, verify that
   your receiver accepts the standard keys and set `deployment.environment.name` for environment

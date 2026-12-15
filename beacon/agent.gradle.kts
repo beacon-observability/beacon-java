@@ -40,7 +40,7 @@ val securityFingerprintVersion = securitySpec.getProperty("fingerprintVersion")
   ?: error("Missing Beacon Security fingerprint version")
 val securityWireProfile = securitySpec.getProperty("wireProfile")
   ?: error("Missing Beacon Security wire profile")
-require(securityWireProfile == "beacon-security-log-record-v1") {
+require(securityWireProfile == "beacon-security-proto-v1") {
   "Unexpected Beacon Security wire profile: $securityWireProfile"
 }
 require(securitySpecRepository == "https://github.com/beacon-observability/beacon-spec") {
@@ -144,8 +144,27 @@ val verifyBeaconAgent = tasks.register("verifyBeaconAgent") {
       check(zip.getEntry("META-INF/beacon/version.properties") != null)
       check(zip.getEntry("META-INF/beacon/security-spec.properties") != null)
       if (inputs.properties.getValue("expectsSecurityExtension") as Boolean) {
-        check(zip.getEntry("extensions/beacon-security-extension.jar") != null) {
-          "Missing embedded Beacon Security extension"
+        val extension = zip.getEntry("extensions/beacon-security-extension.jar")
+        check(extension != null) { "Missing embedded Beacon Security extension" }
+        check(zip.getEntry("inst/okhttp3/OkHttpClient.classdata") != null) {
+          "Missing Agent-provided Security transport engine"
+        }
+        java.util.jar.JarInputStream(zip.getInputStream(extension)).use { embedded ->
+          val excludedPrefixes = listOf(
+            "okhttp3/", "okio/", "kotlin/", "io/grpc/", "io/netty/", "META-INF/native/",
+            "io/beacon/security/shaded/grpc/", "io/beacon/security/shaded/okhttp3/",
+          )
+          var entry = embedded.nextJarEntry
+          while (entry != null) {
+            val name = entry.name
+            check(excludedPrefixes.none { name.startsWith(it) }) {
+              "Duplicate Security transport dependency: $name"
+            }
+            check(!name.endsWith("SecurityExportServiceGrpc.class")) {
+              "Test-only gRPC service stub packaged in Security extension"
+            }
+            entry = embedded.nextJarEntry
+          }
         }
       }
     }

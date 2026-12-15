@@ -16,13 +16,9 @@ repository pins an immutable specification revision in
 [`beacon/security-spec.properties`](../../beacon/security-spec.properties); the complete Agent JAR
 embeds that record under `META-INF/beacon/` and exposes the versions in its Manifest.
 
-The current development output uses `beacon-security-log-record-v1`: a compact,
-single-line JSON Body with event time moved to native `time_unix_nano` and finding
-occurrence ID moved to `attributes.event_id`. Body omits `observed_at` and
-`occurrence_id`; all other fields retain their original nesting. There is no SIEM
-or `message` wrapper. See [log output and receiver migration](LOG-OUTPUT.md).
-The pinned specification retains historical complete event schemas and unchanged
-fingerprint v1 vectors alongside the dedicated bound-Body schema.
+The development agent uses `beacon-security-proto-v1` for dedicated HTTP/protobuf and gRPC
+Security delivery. See [transport configuration and migration](WIRE-PROTOCOL.md) and
+[retained local evidence formats](LOG-OUTPUT.md). Fingerprint v1 remains unchanged.
 
 ## Current status
 
@@ -34,15 +30,22 @@ confirmed. See the
 for the immutable Agent, checksum, SPDX SBOM, provenance, licenses, and attestations.
 
 Security is disabled by default. Enabling it also enables the runtime SBOM unless explicitly
-disabled. Production delivery uses the Java agent's OpenTelemetry Logs pipeline. Local JSON files
+disabled. Remote delivery uses the explicitly configured Security exporter. Local JSON files
 are diagnostic output and remain disabled by default.
 
-## Download the released Agent
+## Choose a protocol-capable Agent
 
-Download and verify the complete Agent before deploying it:
+The dedicated Security protocol described here requires a build containing this migration.
+Earlier released agents, including the published v1.5.2, still use OTel Logs and do not understand
+these exporter settings. A development build can share the old release's version number; the
+filename alone does not identify protocol support. Until a release explicitly includes
+`beacon-security-proto-v1`, build this checkout using the next section.
+
+For a release whose notes explicitly include this protocol, replace the placeholder below and
+verify the complete Agent before deploying it:
 
 ```bash
-version=1.1.0
+version='<protocol-capable-release>'
 release="https://github.com/beacon-observability/beacon-java/releases/download/v$version"
 curl --fail --location --remote-name "$release/beacon-javaagent-$version.jar"
 curl --fail --location --remote-name "$release/beacon-javaagent-$version.jar.sha256"
@@ -66,35 +69,43 @@ export PATH="$JAVA_HOME/bin:$PATH"
 The application-facing artifact is:
 
 ```text
-javaagent/build/libs/beacon-javaagent-1.1.0.jar
+javaagent/build/libs/beacon-javaagent-<version>.jar
 ```
+
+`<version>` is read from `beacon/version.properties`. Use this newly built JAR for the examples
+below, not the same-named artifact from an older release.
 
 The internal `extensions/beacon-security-extension.jar` entry in that artifact is a packaging
 detail, not a separately supported distribution.
 
 ## Run a Java application
 
-Environment variables are the recommended deployment interface:
+Environment variables are the recommended deployment interface. From the repository root, select
+the artifact just built (for deployment, set `agent` to that artifact's installed location):
 
 ```bash
+version=$(sed -n 's/^version=//p' beacon/version.properties)
+agent="$PWD/javaagent/build/libs/beacon-javaagent-$version.jar"
 BEACON_SECURITY_ENABLED=true \
 OTEL_SERVICE_NAME=orders \
-OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
-OTEL_LOGS_EXPORTER=otlp \
-java -javaagent:/opt/beacon/beacon-javaagent-1.1.0.jar -jar orders.jar
+BEACON_SECURITY_EXPORTER_MODE=http \
+BEACON_SECURITY_EXPORTER_ENDPOINT=http://127.0.0.1:9529 \
+OTEL_LOGS_EXPORTER=none \
+java "-javaagent:$agent" -jar orders.jar
 ```
 
 The equivalent JVM-property form is useful for local debugging:
 
 ```bash
+version=$(sed -n 's/^version=//p' beacon/version.properties)
+agent="$PWD/javaagent/build/libs/beacon-javaagent-$version.jar"
 java \
-  -javaagent:/opt/beacon/beacon-javaagent-1.1.0.jar \
+  "-javaagent:$agent" \
   -Dbeacon.security.enabled=true \
   -Dotel.service.name=orders \
-  -Dotel.exporter.otlp.protocol=http/protobuf \
-  -Dotel.exporter.otlp.endpoint=http://127.0.0.1:4318 \
-  -Dotel.logs.exporter=otlp \
+  -Dbeacon.security.exporter.mode=http \
+  -Dbeacon.security.exporter.endpoint=http://127.0.0.1:9529 \
+  -Dotel.logs.exporter=none \
   -jar orders.jar
 ```
 
@@ -104,48 +115,17 @@ not introduce a second application-name setting.
 
 ### Runtime identity and migration
 
-The following v2 field descriptions now apply to the JSON string inside envelope `message`,
-including occurrence, trace, evidence, dependencies, and multipart metadata. The outer Body and
-evidence JSONL contain fifteen base fields plus process/trace correlation; local diagnostic snapshots retain their existing
-format. No additional actor, client-IP, or tenant collection is required.
+The SDK Resource identifies the application; `instance_id` identifies the process. A finding's
+`event_id` identifies one occurrence, while `finding_id` retains fingerprint v1. Exact observation
+nanoseconds and invocation trace/span correlation survive queueing and retries. Raw request values,
+SQL text and shell scripts are not exported. Sink, coverage and attack-evidence messages are required.
 
-Schema version 2 removes `application_id` from Security events, component references, local
-snapshots, and SBOM metadata. Use the existing `instance_id` UUID to identify the runtime process
-and `service.namespace` / `service.name` to group its application. Consumers that map `instance_id`
-to `runtime_id` should use that UUID as the runtime object key and display name, without an
-application-ID prefix. Previously stored objects are not renamed by an Agent upgrade.
-
-Production output is limited to `beacon.security.finding` (`source=beacon_security`) and
-`beacon.security.sbom.inventory` (`source=beacon_security_sbom`). Inventory is collected every
-300 seconds by default. The first valid list and each change are sent as complete snapshots.
-An unchanged list is resent on the first successful collection after the 1,800-second resend
-interval. It contains dependencies and minimal identity,
-time, and schema fields, plus `started_at` (JVM process start time in ISO 8601 UTC) and
-`uptime_ms` (JVM uptime in milliseconds at collection start). Both come from RuntimeMXBean;
-they are not framework readiness time or a live counter on historical logs. There are no collection
-status/error fields. Failed collections emit no event; consumers retain the last complete snapshot.
-Independent health, summary, diagnostic, dropped-record, and truncated-record
-events are removed. SBOM IDs, revisions, release IDs, and history are removed.
-
-Only large inventories include `part_index` and `part_count`. Collect all parts for the same
-`instance_id` and native `time_unix_nano` before replacing the previous dependency list; all parts share
-`started_at` and `uptime_ms`. An incomplete multipart update must not clear or partly replace the
-previous list. A complete, valid empty list can clear it. Body `source` values are also attached as
-OTel record attributes; collector-specific source mapping may differ from the body.
-
-Findings expose the logical occurrence ID once as LogRecord `attributes.event_id`,
-with no Body `occurrence_id` or duplicate `evidence_id`; component metadata is
-provided directly as name/version/identity hash, and counts are aggregated by the backend.
-Fingerprint version 1 remains unchanged. `collection_complete` records actual collection quality;
-normal evidence sampling does not itself mark a record truncated. Full representative evidence
-is retained in process only when local debug output is explicitly enabled.
-
-Local `control.json` exceptions now require only `scope.finding_id`, whose stable fingerprint
-already includes service identity. Exceptions are not tied to a process UUID. Update consumers
-for schema version 2 before upgrading; a v1 event schema cannot validate v2 output. The local [schema v2](schema-v2.json) describes full logical events and historical
-complete v2 JSON. Validate current wire Body with the
-[log Body schema](schema-log-body-v1.json), and use the
-[logical-record schema](schema-log-record-v1.json) for diagnostic records.
+Runtime SBOM collects every 300 seconds by default, publishes the first complete collection and
+changes, and resends unchanged inventories after the configured interval. Each collection has a
+shared `collection_id` and full canonical SHA-256, with a stable per-part `event_id`. Receivers
+replace inventories only after complete validated assembly; missing parts and failed collection
+retain the previous inventory. Complete empty inventories can clear it. Local collection and
+control/triage behavior remain unchanged; wire details are in [the migration guide](WIRE-PROTOCOL.md).
 
 ### Primary settings
 
@@ -156,7 +136,7 @@ complete v2 JSON. Validate current wire Body with the
 | `beacon.security.sbom.refresh.seconds` | `BEACON_SECURITY_SBOM_REFRESH_SECONDS` | `300` | Delay between completed dependency collections. |
 | `otel.instrumentation.beacon-security.sbom.resend-interval-seconds` | `OTEL_INSTRUMENTATION_BEACON_SECURITY_SBOM_RESEND_INTERVAL_SECONDS` | `1800` | Minimum interval between equivalent snapshots. Use the collection interval to send every successful collection. |
 | `otel.instrumentation.beacon-security.sbom.local-output-mode` | `OTEL_INSTRUMENTATION_BEACON_SECURITY_SBOM_LOCAL_OUTPUT_MODE` | `full` | Select `full` or `package` when writing the local CycloneDX document. |
-| `beacon.security.export.no-evidence.enabled` | `BEACON_SECURITY_EXPORT_NO_EVIDENCE_ENABLED` | `false` | Include findings classified as `no_evidence` in OTel Logs and evidence JSONL. |
+| `beacon.security.export.no-evidence.enabled` | `BEACON_SECURITY_EXPORT_NO_EVIDENCE_ENABLED` | `false` | Include findings classified as `no_evidence` in the Security protocol and evidence JSONL. |
 | `beacon.security.local-output.enabled` | `BEACON_SECURITY_LOCAL_OUTPUT_ENABLED` | `false` | Write process-local diagnostic snapshots. |
 | `beacon.security.output` | `BEACON_SECURITY_OUTPUT` | `./beacon-security-output/<instance-id>` | Diagnostic snapshot directory. |
 | `beacon.security.evidence.file` | `BEACON_SECURITY_EVIDENCE_FILE` | unset | Optional JSONL evidence file for diagnostics. |
@@ -233,9 +213,9 @@ oversized nested JAR, `metadata_byte_limit` an oversized metadata entry, and `sc
 total read budget. A collection that reaches a limit emits no inventory update and retains the
 previous published inventory.
 
-OpenTelemetry settings such as `OTEL_EXPORTER_OTLP_ENDPOINT`,
-`OTEL_EXPORTER_OTLP_HEADERS`, and `OTEL_RESOURCE_ATTRIBUTES` configure transport and resource
-identity. Beacon does not duplicate those settings.
+Security transport uses the canonical `beacon.security.exporter.*` settings in the
+[migration guide](WIRE-PROTOCOL.md). `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` and the final
+SDK Resource still provide application identity. OTLP Logs settings do not configure Security.
 
 Security settings are startup configuration. Restart the process to change enablement, budgets,
 rule settings, or instrumentation selection; mutating JVM properties during requests is not a
@@ -276,6 +256,8 @@ or a guarantee that pending events have arrived. Historical loss remains visible
 For a local inspection without an OTLP backend:
 
 ```bash
+version=$(sed -n 's/^version=//p' beacon/version.properties)
+agent="$PWD/javaagent/build/libs/beacon-javaagent-$version.jar"
 BEACON_SECURITY_ENABLED=true \
 BEACON_SECURITY_LOCAL_OUTPUT_ENABLED=true \
 BEACON_SECURITY_OUTPUT=/tmp/beacon-security \
@@ -283,7 +265,7 @@ BEACON_SECURITY_EVIDENCE_FILE=/tmp/beacon-security/evidence.jsonl \
 OTEL_TRACES_EXPORTER=none \
 OTEL_METRICS_EXPORTER=none \
 OTEL_LOGS_EXPORTER=none \
-java -javaagent:javaagent/build/libs/beacon-javaagent-1.1.0.jar -jar app.jar
+java "-javaagent:$agent" -jar app.jar
 ```
 
 This produces `findings.json`, `health.json`, `runs.json`, and `application.cdx.json`. These files
@@ -297,7 +279,7 @@ identifies this request's finding. Repeated detections of that fingerprint withi
 stronger evidence allowed to upgrade the record without incrementing its count.
 
 Findings are generated only when a security rule detects input flowing into a modeled
-sensitive call. All Security logs use OTel INFO severity. `attack_evidence.status` retains
+sensitive call. `attack_evidence.status` retains
 `unknown`, `no_evidence`, and `suspected`, with a `reason` explaining the classification.
 Unavailable analysis does not suppress an otherwise matching finding.
 
@@ -310,13 +292,14 @@ Unavailable analysis does not suppress an otherwise matching finding.
 Exported findings omit fixed assessment/validation/severity/confidence fields and the constant
 `attack_evidence.outcome`. Service, runtime, and code metadata come from OTel Resource instead of
 repeated body maps. Request metadata is limited to method, route, status code, and a non-empty
-error type; empty sink fields are omitted. A current span ID equal to the server span ID is omitted.
+error type. Sink and coverage retain message presence even with default fields. Only the observed
+invocation span is correlated; an unrelated request-entry span is not substituted.
 Raw SQL, shell scripts, and request values are not added to exported evidence. Fixed SQL parameter
 binding remains separate from concatenation into a template before preparation.
 
 ### Exporting findings without attack evidence
 
-Findings with `attack_evidence.status=no_evidence` are excluded from OpenTelemetry Logs and
+Findings with `attack_evidence.status=no_evidence` are excluded from remote Security delivery and
 the evidence JSONL stream by default. Set `BEACON_SECURITY_EXPORT_NO_EVIDENCE_ENABLED=true`
 to include them. `unknown` and `suspected` remain eligible for export, and SBOM inventories
 are unaffected. Filtering happens before queue admission and is not counted as export loss.
@@ -393,8 +376,8 @@ kubectl rollout status deployment/orders
 ```
 
 The initContainer copies one Agent JAR into an `emptyDir`; the application uses it through
-`JAVA_TOOL_OPTIONS`. Security events, traces, and metrics then share the same Agent and OTLP
-connection. Keep local output disabled in normal Kubernetes workloads.
+`JAVA_TOOL_OPTIONS`. Security events, traces, and metrics share the same Agent, with a dedicated
+Security connection configured separately from normal OTel signals. Keep local output disabled in normal Kubernetes workloads.
 
 An OpenTelemetry Operator `Instrumentation` resource can later reduce each workload change to an
 annotation, but adding that dependency and validating Operator injection compatibility require a
@@ -418,9 +401,9 @@ node beacon/scripts/security-smoke.cjs \
 ```
 
 It runs with default filtering and with `BEACON_SECURITY_EXPORT_NO_EVIDENCE_ENABLED=true`,
-checking both event streams and retained local findings through a real local OTLP HTTP/protobuf
-Logs receiver. It verifies unwrapped Bodies, native event timestamps and IDs, invocation span correlation,
-Resource identity, dependency inventory, matching OTLP/diagnostic-file Bodies and metadata, separate trace correlation for repeated dynamic-SQL
+checking both streams through a real dedicated HTTP/protobuf receiver with OTel Logs disabled.
+It verifies exact event times and IDs, required protobuf fields, invocation span correlation,
+Resource identity, dependency inventory, semantic parity with retained diagnostic metadata, and repeated dynamic-SQL
 requests, immediate export of stronger evidence inside the sampling window, and independent classification of later ordinary
 requests. It also verifies that a dynamically concatenated prepared template retains its risk,
 fixed parameterized and constant SQL do not produce findings, runtime SBOM is present, the product

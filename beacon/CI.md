@@ -44,6 +44,18 @@ Agent DEBUG output. Full per-test stdout/stderr remains in the uploaded JUnit XM
 test failures and full exception details still appear in the console. Local Gradle runs retain
 standard-stream logging unless this property is explicitly set.
 
+Test partition discovery, module tests and Muzzle retry dependency-resolution HTTP 429s
+during task graph construction or configuration cache storage. Partition discovery also
+retries a versioned plugin marker that Gradle cannot resolve from the Plugin Portal,
+even when the diagnostic omits the HTTP status. This happens before test execution.
+
+The wrapper retries after 10 and 20 seconds,
+then once more after a randomized 60–90 seconds to stagger concurrent partitions. Total
+retry waits are capped at two minutes per invocation. Each attempt uses the same tasks and toolchain.
+Compilation failures, executed test failures, other HTTP errors and cancellation are never
+retried. Every attempt streams its output. Persistent resolution failures still fail the job and
+`Beacon required`.
+
 Wrapper validation, path-triggered metadata checks, dependency review, CodeQL, and workflow security scans continue to run independently and are not included in the test-job counts above. `Beacon required` does not replace them; configure them separately as required checks when appropriate.
 
 ### Merge gate
@@ -62,8 +74,10 @@ The artifact-producing build disables Node package-manager and Gradle user-home 
 [Warm Beacon test caches](../.github/workflows/beacon-test-cache.yml) refreshes those read-only
 test caches after a push to trusted `main`, daily, or a manual dispatch on `main`. It downloads
 external dependency files for every JVM source set's compile, runtime, and annotation processor
-classpaths, once for baseline dependencies and once for pinned latest dependencies. Project outputs
-are excluded from dependency warming; the shared test Agent is then built into the local build cache.
+classpaths, plus the separate `jacocoAgent` configuration for projects using JaCoCo. This
+prevents each test runner from having to fetch the coverage agent during task graph construction
+when the warm cache is available. Both baseline and pinned latest dependencies are warmed.
+Project outputs are excluded. The shared test Agent is then built into the local build cache.
 Resolving metadata or listing disabled tests alone does not guarantee that dependency JARs are cached.
 Future test runners can restore
 current configuration, dependencies, and shared test infrastructure. This workflow runs

@@ -418,7 +418,9 @@ licenseReport {
 
   renderers = arrayOf(InventoryMarkdownReportRenderer())
 
-  configurations = arrayOf(licenseReportDependencies.name)
+  // The embedded extension has an isolated runtime graph and can ship different
+  // versions of the same dependencies as the base agent.
+  configurations = arrayOf(licenseReportDependencies.name, "beaconSecurityDependencies")
 
   excludeBoms = true
 

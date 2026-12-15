@@ -146,9 +146,9 @@ class SecurityLogRecordTest {
             getClass().getResourceAsStream("/META-INF/beacon/security-version.properties"))) {
       properties.load(stream);
     }
-    assertThat(properties.getProperty("wire.profile")).isEqualTo(SecurityLogRecord.PROFILE);
+    assertThat(properties.getProperty("wire.profile")).isEqualTo("beacon-security-proto-v1");
     assertThat(System.getProperty("beacon.security.spec.wire-profile"))
-        .isEqualTo(SecurityLogRecord.PROFILE);
+        .isEqualTo("beacon-security-proto-v1");
     assertThat(properties.getProperty("schema.version")).isEqualTo("2");
   }
 

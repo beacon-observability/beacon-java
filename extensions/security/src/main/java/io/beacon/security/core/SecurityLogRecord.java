@@ -40,6 +40,7 @@ public final class SecurityLogRecord {
     Map<String, Object> body = new LinkedHashMap<>(event);
     body.remove("observed_at");
     body.remove("occurrence_id");
+    body.keySet().removeIf(key -> key.startsWith("_wire_"));
     return json.writeValueAsBytes(body);
   }
 

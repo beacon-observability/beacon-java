@@ -210,7 +210,10 @@ public final class Events {
                   "uptime_ms",
                   "dependencies",
                   "part_index",
-                  "part_count"));
+                  "part_count",
+                  "_wire_collection_id",
+                  "_wire_snapshot_hash",
+                  "_wire_event_id"));
       event.put("schema_version", SCHEMA_VERSION);
       event.put("source", "beacon_security_sbom");
       event.putIfAbsent("instance_id", Identity.INSTANCE);
@@ -254,7 +257,9 @@ public final class Events {
   @SuppressWarnings("unchecked")
   public static Map<String, Object> exported(Map<String, Object> input) {
     if (!"beacon.security.finding".equals(input.get("event_name"))) {
-      return input;
+      Map<String, Object> local = new LinkedHashMap<>(input);
+      local.keySet().removeIf(key -> key.startsWith("_wire_"));
+      return local;
     }
     Map<String, Object> event =
         fields(

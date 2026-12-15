@@ -1,4 +1,5 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import com.google.protobuf.gradle.*
 import org.gradle.api.tasks.WriteProperties
 import java.util.Properties
 
@@ -7,6 +8,7 @@ plugins {
   id("otel.java-conventions")
   id("otel.nullaway-conventions")
   id("io.opentelemetry.instrumentation.javaagent-shadowing")
+  id("com.google.protobuf")
 }
 
 description = "Beacon Security embedded Java agent extension"
@@ -34,21 +36,36 @@ val securityFingerprintVersion = securitySpec.getProperty("fingerprintVersion")
   ?: error("Missing Beacon Security fingerprint version")
 val securityWireProfile = securitySpec.getProperty("wireProfile")
   ?: error("Missing Beacon Security wire profile")
+val protocVersion = securitySpec.getProperty("protocVersion")
+val grpcVersion = securitySpec.getProperty("grpcVersion")
+val protobufRuntimeVersion = securitySpec.getProperty("protobufRuntimeVersion")
+val agentOkHttpVersion = "5.5.1"
 
 dependencies {
   compileOnly(project(":javaagent-extension-api"))
+  compileOnly(project(":javaagent-tooling"))
   compileOnly(project(":instrumentation-api"))
   compileOnly(project(":instrumentation-api-incubator"))
   compileOnly("io.opentelemetry:opentelemetry-sdk-extension-autoconfigure")
 
   implementation("com.fasterxml.jackson.core:jackson-databind")
+  implementation("com.google.protobuf:protobuf-java:$protobufRuntimeVersion")
+  // The pinned complete Agent already provides this engine in its isolated loader.
+  compileOnly("com.squareup.okhttp3:okhttp-jvm:$agentOkHttpVersion")
+  compileOnly("javax.annotation:javax.annotation-api:1.3.2")
 
   testImplementation("io.opentelemetry:opentelemetry-api-incubator")
   testImplementation("io.opentelemetry:opentelemetry-sdk")
-  testImplementation("io.opentelemetry:opentelemetry-sdk-logs")
   testImplementation(project(":declarative-config-bridge"))
   testImplementation(project(":javaagent-extension-api"))
   testImplementation("org.junit.jupiter:junit-jupiter")
+  testImplementation("com.google.protobuf:protobuf-java-util:$protobufRuntimeVersion")
+  testImplementation("com.squareup.okhttp3:okhttp-jvm:$agentOkHttpVersion")
+  testImplementation("com.squareup.okhttp3:okhttp-tls:$agentOkHttpVersion")
+  testImplementation("com.squareup.okhttp3:mockwebserver:$agentOkHttpVersion")
+  testImplementation("io.grpc:grpc-protobuf:$grpcVersion")
+  testImplementation("io.grpc:grpc-stub:$grpcVersion")
+  testImplementation("io.grpc:grpc-netty-shaded:$grpcVersion")
   testCompileOnly("com.google.code.findbugs:jsr305")
 }
 
@@ -69,6 +86,47 @@ tasks.withType<Jar>().configureEach {
 tasks.named<ShadowJar>("shadowJar") {
   archiveFileName.set("beacon-security-extension.jar")
   relocate("com.fasterxml.jackson", "io.beacon.security.shaded.jackson")
+  relocate("com.google", "io.beacon.security.shaded.google")
+  mergeServiceFiles()
+}
+
+sourceSets {
+  main { proto { srcDir(rootProject.file("beacon/security-spec/proto")) } }
+  test {
+    proto { srcDir(rootProject.file("beacon/security-spec/proto")) }
+    resources { srcDir(rootProject.file("beacon/security-spec/test-vectors")) }
+  }
+}
+
+protobuf {
+  protoc { artifact = "com.google.protobuf:protoc:$protocVersion" }
+  plugins { id("grpc") { artifact = "io.grpc:protoc-gen-grpc-java:$grpcVersion" } }
+  generateProtoTasks {
+    ofSourceSet("test").configureEach {
+      builtins { remove(getByName("java")) }
+      plugins { id("grpc") }
+    }
+  }
+}
+
+val verifySecuritySpec = tasks.register<Exec>("verifySecuritySpec") {
+  inputs.dir(rootProject.file("beacon/security-spec"))
+  inputs.file(rootProject.file("beacon/security-spec.properties"))
+  inputs.file(rootProject.file("beacon/scripts/check-security-spec.cjs"))
+  commandLine("node", rootProject.file("beacon/scripts/check-security-spec.cjs"))
+}
+
+tasks.named("generateProto") { dependsOn(verifySecuritySpec) }
+tasks.named("generateTestProto") { dependsOn(verifySecuritySpec) }
+
+tasks.named<Checkstyle>("checkstyleMain") {
+  // Fixed compiler output, regenerated from the separately verified source.
+  exclude("**/io/beacon/security/proto/v1/**")
+}
+
+tasks.named<Checkstyle>("checkstyleTest") {
+  // The same fixed compiler output, emitted only for reference-server tests.
+  exclude("**/io/beacon/security/proto/v1/**")
 }
 
 val generatedSecurityResources = layout.buildDirectory.dir("generated/security-resources")
@@ -83,6 +141,11 @@ val generateSecurityVersionProperties =
     property("schema.version", securitySchemaVersion)
     property("fingerprint.version", securityFingerprintVersion)
     property("wire.profile", securityWireProfile)
+    property("protoc.version", protocVersion)
+    property("grpc.version", grpcVersion)
+    property("transport.engine", "agent-okhttp")
+    property("transport.okhttp.version", agentOkHttpVersion)
+    property("protobuf.runtime.version", protobufRuntimeVersion)
   }
 
 tasks.processResources {

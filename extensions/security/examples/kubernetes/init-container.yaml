@@ -51,7 +51,11 @@ spec:
             - name: OTEL_METRICS_EXPORTER
               value: otlp
             - name: OTEL_LOGS_EXPORTER
-              value: otlp
+              value: none
+            - name: BEACON_SECURITY_EXPORTER_MODE
+              value: http
+            - name: BEACON_SECURITY_EXPORTER_ENDPOINT
+              value: http://datakit:9529
           volumeMounts:
             - name: beacon-javaagent
               mountPath: /opt/beacon

@@ -146,7 +146,8 @@ public final class RuntimeLedger {
         (key, item) -> {
           if (!key.equals("dependencies")
               && !key.equals("part_index")
-              && !key.equals("part_count")) {
+              && !key.equals("part_count")
+              && !key.startsWith("_wire_")) {
             next.put(key, item);
           }
         });

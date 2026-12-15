@@ -86,7 +86,8 @@ abstract class AbstractLettuceClientTest {
     RedisClient client =
         RedisClient.create("redis://" + host + ":" + containerPort + "/" + DB_INDEX);
     client.setOptions(CLIENT_OPTIONS);
-    cleanup.deferCleanup(client::shutdown);
+    // These tests deliberately stop Redis. Use the same bounded shutdown as the shared client.
+    cleanup.deferCleanup(() -> shutdown(client));
 
     StatefulRedisConnection<String, String> statefulConnection = client.connect();
     cleanup.deferCleanup(statefulConnection);

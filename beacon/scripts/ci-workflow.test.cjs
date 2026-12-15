@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const assert = require('node:assert/strict');
-const { readFileSync, readdirSync, statSync, mkdtempSync, writeFileSync, rmSync } = require('node:fs');
+const { readFileSync, readdirSync, statSync, mkdtempSync, writeFileSync, rmSync, mkdirSync, copyFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { tmpdir } = require('node:os');
 const { spawnSync } = require('node:child_process');
@@ -198,8 +198,8 @@ test('same-repository reusable workflows use pinned self-repository references',
 });
 
 test('test partitions avoid the check graph and keep full diagnostics in reports', () => {
-  assert.match(source, /\.\/gradlew listBeaconTestsInPartition "-PtestPartition=\$TEST_PARTITION"/);
-  const discovery = source.match(/\.\/gradlew listBeaconTestsInPartition[^\n]*\\\n([^\n]+)/)[1];
+  assert.match(source, /node beacon\/scripts\/gradle-dependency-retry\.cjs listBeaconTestsInPartition "-PtestPartition=\$TEST_PARTITION"/);
+  const discovery = source.match(/node beacon\/scripts\/gradle-dependency-retry\.cjs listBeaconTestsInPartition[^\n]*\\\n([^\n]+)/)[1];
   assert.match(discovery, /-PtestJavaVersion=\$TEST_JAVA/);
   assert.match(discovery, /-PtestIndy=\$TEST_INDY/);
   assert.match(source, /-I beacon\/testing\/record-test-partitions\.init\.gradle --no-configuration-cache/);
@@ -246,6 +246,13 @@ test('only trusted main refreshes the test cache without uploading runtime artif
 });
 
 
+test('all four Muzzle partitions use the bounded dependency retry wrapper', () => {
+  const muzzle = readFileSync(resolve(workflows, 'reusable-muzzle.yml'), 'utf8');
+  assert.deepEqual(muzzle.match(/:instrumentation:muzzle\d/g),
+    [1, 2, 3, 4].map((id) => `:instrumentation:muzzle${id}`));
+  assert(muzzle.includes('run: node beacon/scripts/gradle-dependency-retry.cjs "${{ matrix.task }}"'));
+});
+
 test('test discovery and execution retain the Java 8 compiler alongside every test JDK', () => {
   const job = source.split('\n  tests:\n')[1].split('\n  muzzle:\n')[0];
   const steps = job.split(/(?=^      - )/m);
@@ -256,10 +263,14 @@ test('test discovery and execution retain the Java 8 compiler alongside every te
   assert(job.indexOf('id: test-java') < job.indexOf('java-version-file: .java-version'));
   assert.match(job, /COMPILER_JAVA8_PATH: \$\{\{ steps\.compiler-java8\.outputs\.path \}\}/);
   const runStep = steps.find((step) => step.includes('name: Run upstream test partition'));
+  assert.match(runStep, /node beacon\/scripts\/gradle-dependency-retry\.cjs "\$\{tasks\[@\]\}"/);
   const script = runStep.split('        run: |\n')[1].replace(/^          /gm, '');
   for (const version of ['8', '17', '21']) {
     const dir = mkdtempSync(resolve(tmpdir(), 'beacon-ci-toolchains-'));
     try {
+      mkdirSync(resolve(dir, 'beacon/scripts'), { recursive: true });
+      copyFileSync(resolve(__dirname, 'gradle-dependency-retry.cjs'),
+        resolve(dir, 'beacon/scripts/gradle-dependency-retry.cjs'));
       writeFileSync(resolve(dir, 'gradlew'), `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);

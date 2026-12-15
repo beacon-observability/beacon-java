@@ -3,16 +3,30 @@
 
 const { spawn } = require('node:child_process');
 
-function rateLimitedResolution(output) {
+function retryReason(args, output) {
+  if (!output.includes('BUILD FAILED') || output.includes('Execution failed for task ')
+      || /^> Task .* FAILED$/m.test(output)) {
+    return null;
+  }
   const statuses = [...output.matchAll(/Received status code (\d+) from server:/g)];
+  if (statuses.some((match) => match[1] !== '429')) return null;
+
+  // Plugin Portal resolution can fail before Gradle constructs the partition
+  // task graph, without exposing an HTTP status. Only retry marker lookup.
+  if (args[0] === 'listBeaconTestsInPartition'
+      && /^Plugin \[id: '[^']+', version: '[^']+'[^\]]*\] was not found/m.test(output)
+      && output.includes('Plugin Repositories (could not resolve plugin artifact ')
+      && output.includes('Gradle Central Plugin Repository')) {
+    return 'Gradle plugin marker resolution failed during test discovery';
+  }
+
   const configuring = output.includes('Could not determine the dependencies of task ')
     || output.includes('Configuration cache state could not be cached:');
-  return configuring
-    && /Could not resolve all (?:dependencies|files) for configuration /.test(output)
-    && statuses.length > 0 && statuses.every((match) => match[1] === '429')
-    && output.includes('BUILD FAILED')
-    && !output.includes('Execution failed for task ')
-    && !/^> Task .* FAILED$/m.test(output);
+  if (configuring && statuses.length > 0
+      && /Could not resolve all (?:dependencies|files) for configuration /.test(output)) {
+    return 'Gradle dependency resolution received HTTP 429';
+  }
+  return null;
 }
 
 function executeGradle(args) {
@@ -34,12 +48,14 @@ async function run(args, { execute = executeGradle, wait = (ms) => new Promise((
   const maxAttempts = 4;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const result = await execute(args);
-    if (result.code !== 1 || result.signal || attempt === maxAttempts || !rateLimitedResolution(result.output)) {
+    if (result.code !== 1 || result.signal || attempt === maxAttempts) {
       return result.code ?? 1;
     }
-    // Stagger the final retry across partitions when an older cache lacks the test agent.
+    const reason = retryReason(args, result.output);
+    if (!reason) return result.code;
+    // Stagger the final retry across partitions to reduce concurrent lookups.
     const seconds = attempt < 3 ? attempt * 10 : 60 + Math.floor(Math.random() * 31);
-    console.error(`Gradle dependency resolution received HTTP 429; retrying in ${seconds}s (attempt ${attempt + 1}/${maxAttempts}).`);
+    console.error(`${reason}; retrying in ${seconds}s (attempt ${attempt + 1}/${maxAttempts}).`);
     await wait(seconds * 1000);
   }
 }

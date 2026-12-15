@@ -18,6 +18,54 @@ Could not determine the dependencies of task ':instrumentation:apache-dbcp-2.0:l
          > Received status code 429 from server: Too Many Requests
 BUILD FAILED in 11s`;
 
+// The discovery failure from PR #90 contains no HTTP status code.
+const missingPlugin = `FAILURE: Build failed with an exception.
+* What went wrong:
+Plugin [id: 'org.graalvm.buildtools.native', version: '1.1.19', apply: false] was not found in any of the following sources:
+- Plugin Repositories (could not resolve plugin artifact 'org.graalvm.buildtools.native:org.graalvm.buildtools.native.gradle.plugin:1.1.19')
+  Searched in the following repositories:
+    Gradle Central Plugin Repository
+BUILD FAILED in 14s`;
+
+test('partition discovery recovers a missing plugin marker without changing the partition or JDK', async () => {
+  const args = ['listBeaconTestsInPartition', '-PtestPartition=2', '-PtestJavaVersion=8', '-PtestIndy=false'];
+  const attempts = [];
+  const delays = [];
+  const code = await run(args, {
+    execute: async (actual) => {
+      attempts.push([...actual]);
+      return attempts.length === 1
+        ? { code: 1, output: missingPlugin }
+        : { code: 0, output: 'BUILD SUCCESSFUL' };
+    },
+    wait: async (ms) => { delays.push(ms); },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(attempts, [args, args]);
+  assert.deepEqual(delays, [10000]);
+});
+
+test('persistent discovery failures remain failures and unrelated errors are not replayed', async () => {
+  const discovery = 'listBeaconTestsInPartition';
+  for (const [task, output, expected] of [
+    [discovery, missingPlugin, 4],
+    [':example:test', missingPlugin, 1],
+    [discovery, missingPlugin.replace('could not resolve plugin artifact', 'invalid plugin'), 1],
+    [discovery, missingPlugin.replace('BUILD FAILED in 14s', ''), 1],
+    [discovery, missingPlugin + '\n> Task :example:test FAILED', 1],
+    [discovery, missingPlugin + '\nReceived status code 403 from server: Forbidden', 1],
+    [discovery, missingPlugin + "\nExecution failed for task ':example:compileJava'.", 1],
+  ]) {
+    let attempts = 0;
+    const code = await run([task], {
+      execute: async () => { attempts++; return { code: 1, output }; },
+      wait: async () => {},
+    });
+    assert.equal(code, 1);
+    assert.equal(attempts, expected);
+  }
+});
+
 test('recovers the observed dependency 429 without changing partition arguments', async () => {
   const args = [':instrumentation:apache-dbcp-2.0:library:test', '-PtestJavaVersion=8', '-PtestIndy=false'];
   const attempts = [];

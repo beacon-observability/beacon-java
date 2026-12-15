@@ -5,7 +5,9 @@ const { spawn } = require('node:child_process');
 
 function rateLimitedResolution(output) {
   const statuses = [...output.matchAll(/Received status code (\d+) from server:/g)];
-  return output.includes('Could not determine the dependencies of task ')
+  const configuring = output.includes('Could not determine the dependencies of task ')
+    || output.includes('Configuration cache state could not be cached:');
+  return configuring
     && /Could not resolve all (?:dependencies|files) for configuration /.test(output)
     && statuses.length > 0 && statuses.every((match) => match[1] === '429')
     && output.includes('BUILD FAILED')

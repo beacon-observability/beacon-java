@@ -36,6 +36,26 @@ test('recovers the observed dependency 429 without changing partition arguments'
   assert.deepEqual(delays, [10000]);
 });
 
+test('Muzzle retries configuration-cache classpath 429s and retains its task', async () => {
+  const output = `FAILURE: Build failed with an exception.
+Configuration cache state could not be cached: field \`scalaClasspath\` of task \`:instrumentation:pekko:pekko-actor-1.0:javaagent:compileScala\`
+> Could not resolve all files for configuration ':instrumentation:pekko:pekko-actor-1.0:javaagent:detachedConfiguration1'.
+   > Could not download scala-compiler-2.12.18.jar
+      > Received status code 429 from server: Too Many Requests
+BUILD FAILED in 2m`;
+  const attempts = [];
+  const args = [':instrumentation:muzzle1'];
+  const code = await run(args, {
+    execute: async (actual) => {
+      attempts.push([...actual]);
+      return attempts.length === 1 ? { code: 1, output } : { code: 0, output: '' };
+    },
+    wait: async (ms) => assert.equal(ms, 10000),
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(attempts, [args, args]);
+});
+
 test('a cold cache can recover after the three consecutive 429s seen on JDK 17', async () => {
   const args = [':instrumentation:apache-dbcp-2.0:library:test', '-PtestJavaVersion=17', '-PtestIndy=true'];
   const attempts = [];
@@ -78,6 +98,8 @@ test('compile errors, test failures, other statuses and incomplete diagnostics d
     rateLimited.replace('status code 429', 'status code 404'),
     `${rateLimited}\nReceived status code 403 from server: Forbidden`,
     'Received status code 429 from server: Too Many Requests',
+    'Configuration cache state could not be cached: serialization error\nBUILD FAILED',
+    rateLimited.replace('Could not determine the dependencies of task ', 'Execution failed for task '),
     rateLimited.replace('BUILD FAILED in 11s', ''),
   ]) {
     let attempts = 0;

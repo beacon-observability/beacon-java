@@ -43,4 +43,4 @@ jobs:
           cache-read-only: ${{ inputs.cache-read-only }}
 
       - name: Run muzzle
-        run: ./gradlew ${{ matrix.task }}
+        run: node beacon/scripts/gradle-dependency-retry.cjs "${{ matrix.task }}"

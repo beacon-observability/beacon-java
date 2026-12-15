@@ -163,8 +163,8 @@ class LettuceReactiveClientTest extends AbstractLettuceClientTest {
   @Test
   void resubscribedCommandRetainsPeerCapture() {
     Mono<String> command = reactiveCommands.set("resubscribed", "value");
-    assertThat(command.block()).isEqualTo("OK");
-    assertThat(command.block()).isEqualTo("OK");
+    assertThat(command.block(Duration.ofSeconds(10))).isEqualTo("OK");
+    assertThat(command.block(Duration.ofSeconds(10))).isEqualTo("OK");
 
     testing.waitAndAssertTraces(
         trace ->
@@ -560,7 +560,11 @@ class LettuceReactiveClientTest extends AbstractLettuceClientTest {
   void testBlockingSubscriber() {
     testing.runWithSpan(
         "test-parent",
-        () -> reactiveCommands.set("a", "1").then(reactiveCommands.get("a")).block());
+        () ->
+            reactiveCommands
+                .set("a", "1")
+                .then(reactiveCommands.get("a"))
+                .block(Duration.ofSeconds(10)));
 
     testing.waitAndAssertTraces(
         trace ->

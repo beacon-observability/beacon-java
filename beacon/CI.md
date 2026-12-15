@@ -44,10 +44,11 @@ Agent DEBUG output. Full per-test stdout/stderr remains in the uploaded JUnit XM
 test failures and full exception details still appear in the console. Local Gradle runs retain
 standard-stream logging unless this property is explicitly set.
 
-Module-test execution retries a dependency-resolution HTTP 429 after 10 and 20 seconds,
+Module tests and Muzzle retry a dependency-resolution HTTP 429 after 10 and 20 seconds,
 then once more after a randomized 60–90 seconds to stagger concurrent partitions. Total
 retry waits are capped at two minutes. Each attempt uses the same tasks and toolchain.
-Retries apply only while Gradle constructs the task dependency graph before tests start.
+Retries apply only to dependency resolution during task graph construction or while
+Gradle stores the configuration cache, before task execution.
 Compilation failures, executed test failures, other HTTP errors and cancellation are never
 retried. Every attempt streams its output. Persistent rate limits still fail the job and
 `Beacon required`.

@@ -246,6 +246,13 @@ test('only trusted main refreshes the test cache without uploading runtime artif
 });
 
 
+test('all four Muzzle partitions use the bounded dependency retry wrapper', () => {
+  const muzzle = readFileSync(resolve(workflows, 'reusable-muzzle.yml'), 'utf8');
+  assert.deepEqual(muzzle.match(/:instrumentation:muzzle\d/g),
+    [1, 2, 3, 4].map((id) => `:instrumentation:muzzle${id}`));
+  assert(muzzle.includes('run: node beacon/scripts/gradle-dependency-retry.cjs "${{ matrix.task }}"'));
+});
+
 test('test discovery and execution retain the Java 8 compiler alongside every test JDK', () => {
   const job = source.split('\n  tests:\n')[1].split('\n  muzzle:\n')[0];
   const steps = job.split(/(?=^      - )/m);

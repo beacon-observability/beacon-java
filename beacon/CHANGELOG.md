@@ -4,6 +4,8 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Unreleased
 
+## Version 1.5.3 (2026-12-15)
+
 - Reuse the complete Agent's isolated OkHttp engine for Security HTTP/gRPC delivery. Remove
   duplicate networking/native dependencies while retaining TLS/mTLS, gzip, bounded retries,
   cancellation and Java 8/17/21 compatibility.

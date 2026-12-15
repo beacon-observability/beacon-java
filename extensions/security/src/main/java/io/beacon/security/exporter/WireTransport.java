@@ -178,7 +178,7 @@ final class WireTransport implements AutoCloseable {
 
   private Result httpResponse(Response response) throws IOException {
     long hint = retryAfter(response.header("Retry-After"));
-    if (response.code() < 200 || response.code() >= 300) {
+    if (response.code() != 200) {
       return Result.failure(
           response.code() == 429 || response.code() == 503 || response.code() == 413,
           response.code() == 413,
@@ -198,7 +198,7 @@ final class WireTransport implements AutoCloseable {
               || response.code() == 503
               || response.code() == 504,
           false,
-          0);
+          retryAfter(response.header("Retry-After")));
     }
     if ((response.protocol() != Protocol.HTTP_2
             && response.protocol() != Protocol.H2_PRIOR_KNOWLEDGE)

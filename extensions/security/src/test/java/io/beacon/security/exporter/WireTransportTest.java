@@ -345,6 +345,39 @@ class WireTransportTest {
   }
 
   @ParameterizedTest
+  @ValueSource(ints = {429, 503})
+  void grpcHonorsGatewayRetryAfter(int status) throws Exception {
+    try (MockWebServer server = new MockWebServer()) {
+      server.setProtocols(singletonList(Protocol.H2_PRIOR_KNOWLEDGE));
+      List<Long> times = new CopyOnWriteArrayList<>();
+      server.setDispatcher(
+          new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+              times.add(System.nanoTime());
+              if (times.size() == 1) {
+                return new MockResponse().setResponseCode(status).setHeader("Retry-After", "1");
+              }
+              return new MockResponse()
+                  .setHeader("Content-Type", "application/grpc")
+                  .setBody(new Buffer().writeByte(0).writeInt(0))
+                  .setTrailers(new Headers.Builder().add("grpc-status", "0").build());
+            }
+          });
+      server.start();
+      System.setProperty("beacon.security.exporter.mode", "grpc");
+      System.setProperty("beacon.security.exporter.endpoint", server.url("/").toString());
+      try (EvidenceExporter exporter = new EvidenceExporter()) {
+        exporter.emit(finding("gateway"), Context.root(), false);
+        await(() -> counter(exporter, "security.remote.accepted") == 1);
+        assertThat(times).hasSize(2);
+        assertThat(times.get(1) - times.get(0)).isGreaterThanOrEqualTo(SECONDS.toNanos(1));
+        assertThat(exporter.dropped()).isZero();
+      }
+    }
+  }
+
+  @ParameterizedTest
   @ValueSource(ints = {1, 2})
   void retriesGrpcQuotaExhaustionWithBackoffWithoutSplittingOrDropping(int batchSize)
       throws Exception {
@@ -956,20 +989,26 @@ class WireTransportTest {
     }
   }
 
-  @Test
-  void permanentHttpFailureIsNotRetried() throws Exception {
+  @ParameterizedTest
+  @ValueSource(ints = {202, 204, 401})
+  void nonRetryableHttpStatusIsNotAcceptedOrRetried(int status) throws Exception {
     MockWebServer server = server();
     try {
-      server.enqueue(new MockResponse().setResponseCode(401));
+      server.enqueue(accepted().setResponseCode(status));
       EvidenceExporter exporter = new EvidenceExporter();
       try {
-        exporter.emit(finding("unauthenticated"), Context.root(), false);
-        await(() -> counter(exporter, "security.remote.transport_rejected") == 1);
+        exporter.emit(finding("http-status"), Context.root(), false);
+        await(
+            () ->
+                counter(exporter, "security.remote.transport_rejected")
+                        + counter(exporter, "security.remote.accepted")
+                    == 1);
       } finally {
         exporter.close();
       }
       assertThat(server.getRequestCount()).isEqualTo(1);
       assertThat(counter(exporter, "security.remote.accepted")).isZero();
+      assertThat(counter(exporter, "security.remote.transport_rejected")).isEqualTo(1);
       assertThat(exporter.dropped()).isEqualTo(1);
     } finally {
       server.shutdown();

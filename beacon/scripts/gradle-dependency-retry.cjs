@@ -29,15 +29,16 @@ function executeGradle(args) {
 }
 
 async function run(args, { execute = executeGradle, wait = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  const maxAttempts = 4;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const result = await execute(args);
-    if (result.code !== 1 || result.signal || attempt === 3 || !rateLimitedResolution(result.output)) {
+    if (result.code !== 1 || result.signal || attempt === maxAttempts || !rateLimitedResolution(result.output)) {
       return result.code ?? 1;
     }
-    // Configuration failed before tests started. Never retry an executed task's failure.
-    const delay = attempt * 10000;
-    console.error(`Gradle dependency resolution received HTTP 429; retrying in ${delay / 1000}s (attempt ${attempt + 1}/3).`);
-    await wait(delay);
+    // Stagger the final retry across partitions when an older cache lacks the test agent.
+    const seconds = attempt < 3 ? attempt * 10 : 60 + Math.floor(Math.random() * 31);
+    console.error(`Gradle dependency resolution received HTTP 429; retrying in ${seconds}s (attempt ${attempt + 1}/${maxAttempts}).`);
+    await wait(seconds * 1000);
   }
 }
 

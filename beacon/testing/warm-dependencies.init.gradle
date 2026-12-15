@@ -20,6 +20,10 @@ gradle.projectsEvaluated {
       [source.compileClasspathConfigurationName, source.runtimeClasspathConfigurationName,
        source.annotationProcessorConfigurationName]
     }.unique()
+    // Test tasks need this agent to build their task graph, outside the source set classpaths.
+    if (child.plugins.hasPlugin('jacoco')) {
+      names.add('jacocoAgent')
+    }
     def artifacts = names.collect { name ->
       child.configurations.getByName(name).incoming.artifactView {
         // Project outputs are built separately. Do not execute compile, JAR, or test tasks
@@ -39,7 +43,7 @@ gradle.projectsEvaluated {
   }
   gradle.rootProject.tasks.register('warmBeaconTestDependencies') {
     group = 'Help'
-    description = 'Download external compile, runtime, and annotation processor dependencies'
+    description = 'Download external source set dependencies and JaCoCo test agents'
     dependsOn(warmers)
   }
 }

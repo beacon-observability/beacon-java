@@ -36,7 +36,26 @@ test('recovers the observed dependency 429 without changing partition arguments'
   assert.deepEqual(delays, [10000]);
 });
 
-test('persistent rate limits fail after three attempts with bounded backoff', async () => {
+test('a cold cache can recover after the three consecutive 429s seen on JDK 17', async () => {
+  const args = [':instrumentation:apache-dbcp-2.0:library:test', '-PtestJavaVersion=17', '-PtestIndy=true'];
+  const attempts = [];
+  const delays = [];
+  const code = await run(args, {
+    execute: async (actual) => {
+      attempts.push([...actual]);
+      return attempts.length <= 3
+        ? { code: 1, output: rateLimited }
+        : { code: 0, output: 'BUILD SUCCESSFUL' };
+    },
+    wait: async (ms) => { delays.push(ms); },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(attempts, [args, args, args, args]);
+  assert.equal(delays.length, 3);
+  assert(delays[2] >= 60000 && delays[2] <= 90000);
+});
+
+test('persistent rate limits fail after four attempts with bounded backoff', async () => {
   let attempts = 0;
   const delays = [];
   const code = await run([':example:test'], {
@@ -44,8 +63,10 @@ test('persistent rate limits fail after three attempts with bounded backoff', as
     wait: async (ms) => { delays.push(ms); },
   });
   assert.equal(code, 1);
-  assert.equal(attempts, 3);
-  assert.deepEqual(delays, [10000, 20000]);
+  assert.equal(attempts, 4);
+  assert.equal(delays.length, 3);
+  assert.deepEqual(delays.slice(0, 2), [10000, 20000]);
+  assert(delays[2] >= 60000 && delays[2] <= 90000);
 });
 
 test('compile errors, test failures, other statuses and incomplete diagnostics do not retry', async () => {
@@ -61,10 +82,10 @@ test('compile errors, test failures, other statuses and incomplete diagnostics d
   ]) {
     let attempts = 0;
     const code = await run([':example:test'], {
-      execute: async () => { attempts += 1; return { code: 2, output }; },
+      execute: async () => { attempts += 1; return { code: 1, output }; },
       wait: async () => { assert.fail('must not wait'); },
     });
-    assert.equal(code, 2);
+    assert.equal(code, 1);
     assert.equal(attempts, 1);
   }
 });
@@ -72,6 +93,7 @@ test('compile errors, test failures, other statuses and incomplete diagnostics d
 test('a successful invocation runs once and cancellation never retries', async () => {
   for (const result of [
     { code: 0, output: rateLimited },
+    { code: 2, output: rateLimited },
     { code: null, signal: 'SIGTERM', output: rateLimited },
     { code: 130, output: rateLimited },
     { code: 143, output: rateLimited },

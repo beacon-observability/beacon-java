@@ -42,7 +42,10 @@ test('dependency warmer downloads JARs for offline reuse without building projec
   for (const name of ['producer', 'consumer']) {
     mkdirSync(resolve(fixture, name));
     writeFileSync(resolve(fixture, name, 'build.gradle'), `
-plugins { id 'java-library' }
+plugins {
+  id 'java-library'
+  ${name === 'consumer' ? "id 'jacoco'" : ''}
+}
 repositories { maven { url = uri('${repository}'); allowInsecureProtocol = true } }
 sourceSets { integrationTest }
 configurations { unusedDiagnostic { canBeResolved = true } }
@@ -53,7 +56,10 @@ dependencies {
   integrationTestImplementation '${group}:integration:1.0'
   unusedDiagnostic 'invalid.example:unrelated:0'
   if (project.hasProperty('missingArtifact')) runtimeOnly '${group}:missing:1.0'
-  ${name === 'consumer' ? "implementation project(':producer')" : ''}
+  if (project.name == 'consumer') {
+    implementation project(':producer')
+    jacocoAgent '${group}:coverage-agent:1.0'
+  }
 }
 tasks.withType(JavaCompile).configureEach { doFirst { throw new GradleException('Must not compile') } }
 tasks.withType(Test).configureEach { doFirst { throw new GradleException('Must not run tests') } }
@@ -68,11 +74,12 @@ tasks.withType(Jar).configureEach { doFirst { throw new GradleException('Must no
       cwd: fixture, timeout: 0, maxBuffer: 4 * 1024 * 1024,
     });
     assert.match(result.stdout, /Warmed 4 external artifacts/);
+    assert.match(result.stdout, /Warmed 5 external artifacts .* in :consumer/);
     assert.doesNotMatch(result.stdout, /> Task :(?:producer|consumer):(?:compile|test|jar)/);
     return result;
   }
   await warm();
-  for (const artifact of ['compile', 'runtime', 'processor', 'integration']) {
+  for (const artifact of ['compile', 'runtime', 'processor', 'integration', 'coverage-agent']) {
     assert(requests.some((url) => url.endsWith(`/${artifact}-1.0.jar`)), `Missing JAR: ${artifact}`);
   }
   await warm(['-PtestLatestDeps=true']);

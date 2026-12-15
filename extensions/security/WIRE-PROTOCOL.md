@@ -74,10 +74,30 @@ Accepted records leave the pending set. Only explicitly retryable per-event reje
 with unchanged IDs/content. Rejection counts, uniqueness and request membership are validated;
 malformed replies are not successful delivery. Transport retries have bounded attempts, jittered
 backoff, retry-hint handling and total elapsed time. One-shot request bodies prevent OkHttp
-from silently replaying POSTs; each network attempt is owned and counted by the exporter. Oversized
-finding batches split; an unsendable individual event/part is counted as loss rather than replayed indefinitely.
+from silently replaying POSTs. The exporter owns and counts each network attempt.
+
+### HTTP 413 and the attempt limit
+
+`beacon.security.exporter.retry.max_attempts` (default `5`) counts network attempts per event,
+including the initial request. Splitting a batch locally before transmission costs no attempt.
+An HTTP `413` consumes one attempt for every finding in the request. With attempts and time
+remaining, the exporter honors backoff and `Retry-After`, then splits the batch in half. Both
+halves keep the original event IDs, attempt history and elapsed-time deadline.
+
+| Attempt limit | Responses for a two-finding batch | Result |
+| --- | --- | --- |
+| 1 | 413 | One request. Both findings exhaust their budget. |
+| 2 | 503, then 413 | Two requests for the same batch. Both findings exhaust their budget. |
+| 3 | 503, then 413, then two successes | The third attempt for each finding is a separate request. Four requests in total. |
+
+A final-attempt `413` on a multi-finding batch increments `security.remote.retry_exhausted` and
+the loss count once per remaining finding. No split requests are sent. A single finding or SBOM
+part cannot be split further and is counted as `too_large` on a size rejection.
+
 Generic gRPC `RESOURCE_EXHAUSTED` uses bounded backoff retries with unchanged payloads;
 only an explicit message-size error from the pinned gRPC implementation triggers splitting.
+
+### SBOM and shutdown
 
 All SBOM parts share a collection ID, collection time and mandatory hash of the complete dependency
 multiset. Canonicalization uses unsigned UTF-8 sorting, exact escaping, optional hash presence,

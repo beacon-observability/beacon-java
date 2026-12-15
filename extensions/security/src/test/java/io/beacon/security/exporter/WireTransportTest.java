@@ -554,6 +554,51 @@ class WireTransportTest {
     }
   }
 
+  @ParameterizedTest
+  @CsvSource({"1, false, false", "2, true, false", "3, true, true"})
+  void oversizedBatchSharesThePerEventAttemptBudget(
+      int maxAttempts, boolean transientFirst, boolean canSplit) throws Exception {
+    MockWebServer server = server();
+    try {
+      if (transientFirst) {
+        server.enqueue(new MockResponse().setResponseCode(503));
+      }
+      server.enqueue(new MockResponse().setResponseCode(413));
+      server.enqueue(accepted());
+      server.enqueue(accepted());
+      System.setProperty(
+          "beacon.security.exporter.retry.max_attempts", String.valueOf(maxAttempts));
+      System.setProperty("beacon.security.exporter.batch.max_events", "2");
+      System.setProperty("beacon.security.exporter.batch.flush_interval_ms", "5000");
+      EvidenceExporter exporter = new EvidenceExporter();
+      try {
+        exporter.emit(finding("a"), Context.root(), false);
+        exporter.emit(finding("b"), Context.root(), false);
+        ExportFindingsRequest first = request(server);
+        assertThat(first.getFindingsList()).hasSize(2);
+        if (transientFirst) {
+          assertThat(request(server)).isEqualTo(first);
+        }
+        if (canSplit) {
+          assertThat(request(server).getFindingsList()).containsExactly(first.getFindings(0));
+          assertThat(request(server).getFindingsList()).containsExactly(first.getFindings(1));
+        }
+        String outcome = canSplit ? "security.remote.accepted" : "security.remote.retry_exhausted";
+        await(() -> counter(exporter, outcome) == 2);
+      } finally {
+        exporter.close();
+      }
+      int requests = (transientFirst ? 2 : 1) + (canSplit ? 2 : 0);
+      assertThat(server.getRequestCount()).isEqualTo(requests);
+      assertThat(counter(exporter, "security.remote.attempted")).isEqualTo(requests);
+      assertThat(counter(exporter, "security.remote.accepted")).isEqualTo(canSplit ? 2 : 0);
+      assertThat(counter(exporter, "security.remote.retry_exhausted")).isEqualTo(canSplit ? 0 : 2);
+      assertThat(exporter.dropped()).isEqualTo(canSplit ? 0 : 2);
+    } finally {
+      server.shutdown();
+    }
+  }
+
   @Test
   void malformedPartialSuccessIsNotAcceptanceOrAnImplicitRetry() throws Exception {
     MockWebServer server = server();

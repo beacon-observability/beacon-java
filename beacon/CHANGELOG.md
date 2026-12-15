@@ -6,31 +6,27 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Version 1.5.3 (2026-12-15)
 
-- Reuse the complete Agent's isolated OkHttp engine for Security HTTP/gRPC delivery. Remove
-  duplicate networking/native dependencies while retaining TLS/mTLS, gzip, bounded retries,
-  cancellation and Java 8/17/21 compatibility.
+### Breaking Changes
 
-- **Breaking:** Send Security findings and runtime SBOM using dedicated `beacon.security.v1`
-  HTTP/protobuf or gRPC, independently of OTel Logs. Configure `beacon.security.exporter.mode`
-  and its endpoint and use a compatible receiver; OTLP Logs settings no longer enable Security
-  delivery. Preserve local evidence, ledger and CycloneDX diagnostics. Add fixed spec provenance,
-  cross-language vectors, complete-collection hashes, bounded retries and cancellable workers.
-  See [Security transport migration](../extensions/security/WIRE-PROTOCOL.md).
+- Security findings and runtime SBOM snapshots now use Security Wire v1 (`beacon-security-proto-v1`) over HTTP/protobuf or gRPC. OTLP Logs settings no longer deliver Security data. There is no dual write or automatic fallback to Logs. Application traces, metrics and logs keep their existing configuration. ([#90](https://github.com/beacon-observability/beacon-java/pull/90))
+- Experimental HTTP Profiling uploads replace `service`, `env` and `version` with `service.name`, `deployment.environment.name` and `service.version`, respectively. Update receiver mappings before upgrading and set `deployment.environment.name` for environment grouping. ([#87](https://github.com/beacon-observability/beacon-java/pull/87))
 
-- Add opt-in [database component aliases](TRACE-DB-COMPONENT-ALIAS.md) for JDBC, Jedis, Lettuce, and
-  MongoDB Java driver 4.0+ client spans via `BEACON_SERVICE_MAPPING`. Matching spans include
-  `db.system.alias`.
-- **Breaking:** HTTP Profiling uploads now emit `service.name`, `deployment.environment.name`, and
-  `service.version` in place of `service`, `env`, and `version`. Before upgrading, verify that
-  your receiver accepts the standard keys and set `deployment.environment.name` for environment
-  grouping.
-- Reduce repeated runtime dependency inventory logs. Collect every 300 seconds by default and send
-  complete snapshots for the first valid list, changes, and unchanged lists after the configurable
-  `otel.instrumentation.beacon-security.sbom.resend-interval-seconds` interval (default
-  1,800 seconds). Consumers should account for the resend interval when assessing inventory
-  freshness.
-- Write compact local CycloneDX JSON. The optional `package` mode omits component locations
-  and repeated lifecycle properties while retaining component metadata and dependency edges.
+### Added
+
+- Set `BEACON_SERVICE_MAPPING` (for example, `postgresql=orders-db,redis=orders-cache,mongodb=orders-docs`) to add `db.system.alias` to matching JDBC, Jedis, Lettuce and MongoDB Java driver 4.0+ client spans. Mapping is off by default and preserves existing database and peer attributes. Display and grouping depend on the receiver. ([#91](https://github.com/beacon-observability/beacon-java/pull/91))
+
+### Changed
+
+- Runtime SBOM collection defaults to every 300 seconds. The agent sends the first complete snapshot and changes, then resends unchanged inventories after 1,800 seconds by default. Account for `otel.instrumentation.beacon-security.sbom.resend-interval-seconds` when checking freshness. Local CycloneDX JSON is compact, with optional `package` mode to omit locations and repeated lifecycle properties. ([#85](https://github.com/beacon-observability/beacon-java/pull/85))
+- Security delivery shares the agent’s isolated OkHttp engine and supports TLS/mTLS, gzip and bounded retries. Local evidence, ledger and CycloneDX diagnostics remain available.
+
+### Upgrade
+
+- Verify that your receiver supports [Security Wire v1](https://github.com/beacon-observability/beacon-java/blob/v1.5.3/extensions/security/WIRE-PROTOCOL.md). Security is off by default. Set `BEACON_SECURITY_ENABLED=true` to enable it, including runtime SBOM unless `BEACON_SECURITY_SBOM_ENABLED=false`.
+- For remote delivery, set `BEACON_SECURITY_EXPORTER_MODE=http` or `grpc` and configure `BEACON_SECURITY_EXPORTER_ENDPOINT` with the HTTP base URL or gRPC endpoint. The default mode is `none`. Signals without a configured endpoint stay local. HTTP appends `/v1/security/findings` and `/v1/security/sbom/snapshots` to the base URL.
+- If your receiver still requires Security over OTLP Logs, stay on or restore the [v1.5.2 agent](https://github.com/beacon-observability/beacon-java/releases/tag/v1.5.2) with its previous Logs configuration. Restore the previous Profiling mappings if rolling back.
+
+**Full Changelog**: [v1.5.2...v1.5.3](https://github.com/beacon-observability/beacon-java/compare/v1.5.2...v1.5.3)
 
 ## Version 1.5.2 (2026-12-03)
 

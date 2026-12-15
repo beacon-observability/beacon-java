@@ -1991,6 +1991,28 @@ class SbomInventoryBehaviorTest {
   }
 
   @Test
+  void firstSuccessfulEmptyScanIsPublishedAfterStartupGrace() throws Exception {
+    System.setProperty("beacon.security.local-output.enabled", "false");
+    System.setProperty("java.class.path", "");
+    List<Map<String, Object>> events = new CopyOnWriteArrayList<>();
+    CountDownLatch received = new CountDownLatch(1);
+    try (SbomInventory inventory =
+        new SbomInventory(
+            instrumentation(),
+            event -> {
+              events.add(event);
+              received.countDown();
+            })) {
+      inventory.start();
+      assertThat(received.await(4, SECONDS)).isTrue();
+      inventory.refresh();
+      assertThat(events).hasSize(1);
+      assertThat(events.get(0).get("dependencies")).isEqualTo(emptyList());
+      assertThat(inventory.health()).containsEntry("status", "ok");
+    }
+  }
+
+  @Test
   void repeatedFailuresDoNotPublishAnEmptySuccessfulInventory() throws Exception {
     System.setProperty("beacon.security.sbom.refresh.seconds", "1");
     System.setProperty("beacon.security.local-output.enabled", "false");

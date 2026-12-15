@@ -177,21 +177,26 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
   }
 
   public void start() {
-    worker.execute(this::refreshAndSchedule);
+    worker.execute(() -> refreshAndSchedule(true));
   }
 
-  private void refreshAndSchedule() {
-    refreshSafely();
+  private void refreshAndSchedule(boolean startupScan) {
+    refreshSafely(startupScan);
     try {
-      worker.schedule(this::refreshAndSchedule, awaitingApplication ? 1 : refreshSeconds, SECONDS);
+      worker.schedule(
+          () -> refreshAndSchedule(false), awaitingApplication ? 1 : refreshSeconds, SECONDS);
     } catch (RejectedExecutionException ignored) {
       // close() may shut down the worker while its current collection is completing.
     }
   }
 
+  public void refresh() throws IOException {
+    refresh(false);
+  }
+
   // Jackson returns erased CycloneDX maps; each document is checked before publication.
   @SuppressWarnings("unchecked")
-  public synchronized void refresh() throws IOException {
+  private synchronized void refresh(boolean startupScan) throws IOException {
     awaitingApplication = false;
     collectedAt = Math.max(System.currentTimeMillis(), collectedAt + 1);
     collectedUptimeMillis = runtime.getUptime();
@@ -318,7 +323,7 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
         locations.remove(location);
       }
     }
-    publish();
+    publish(startupScan);
     components.clear();
     locations.clear();
     imported.clear();
@@ -338,9 +343,9 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
         "last_export_error_type", lastExportErrorType);
   }
 
-  private void refreshSafely() {
+  private void refreshSafely(boolean startupScan) {
     try {
-      refresh();
+      refresh(startupScan);
     } catch (Throwable error) {
       lastFailure = collectedAt;
       lastErrorType = error.getClass().getSimpleName();
@@ -404,7 +409,7 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
     return emptyMap();
   }
 
-  private void publish() throws IOException {
+  private void publish(boolean startupScan) throws IOException {
     Map<String, Map<String, Object>> records = new TreeMap<>();
     Map<String, List<String>> purls = new HashMap<>();
     for (Component component : components.values()) {
@@ -446,9 +451,8 @@ public final class SbomInventory implements AutoCloseable, ArchiveScanner.Receiv
       }
     }
     if (failure == null) {
-      if (refreshedAt == 0 && dependencies.isEmpty()) {
-        // A premain collection can precede the application class loader. Do not publish a
-        // misleading empty inventory and then leave it visible for the full refresh interval.
+      if (startupScan && refreshedAt == 0 && dependencies.isEmpty()) {
+        // Allow one premain rescan. An empty successful rescan is a real inventory.
         awaitingApplication = true;
         return;
       }

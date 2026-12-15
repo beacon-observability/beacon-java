@@ -308,10 +308,10 @@ final class RemoteExporter {
           }
           batch = retry;
           hint = Math.max(hint, response.partial.getRetryAfterMs());
-        } else if (response.tooLarge) {
-          split(batch, attempt + 1, deadline);
+        } else if (response.tooLarge && batch.size() == 1) {
+          discard(batch, "too_large");
           return;
-        } else if (!response.retryable) {
+        } else if (!response.tooLarge && !response.retryable) {
           discard(batch, "transport_rejected");
           return;
         }
@@ -334,6 +334,10 @@ final class RemoteExporter {
           return;
         }
         if (stopped.await(delay, MILLISECONDS)) {
+          return;
+        }
+        if (response.tooLarge) {
+          split(batch, attempt, deadline);
           return;
         }
       }

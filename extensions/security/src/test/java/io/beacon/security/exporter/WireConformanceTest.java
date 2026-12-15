@@ -56,6 +56,20 @@ class WireConformanceTest {
     assertThat(decoded.toBuilder().setUnknownFields(UnknownFieldSet.getDefaultInstance()).build())
         .isEqualTo(expected.build());
     assertThat(decoded.getParserForType().parseFrom(decoded.toByteArray())).isEqualTo(decoded);
+    FixtureReceiver receiver = new FixtureReceiver();
+    List<String> rejected =
+        finding
+            ? receiver.apply((ExportFindingsRequest) decoded)
+            : receiver.apply((PublishSbomRequest) decoded);
+    JsonNode response = load(name + "/response.json").path("partial_success");
+    assertThat(response.path("rejected_events").asInt()).isEqualTo(rejected.size());
+    List<String> expectedIds = new ArrayList<>();
+    for (JsonNode row : response.path("rejected")) {
+      expectedIds.add(row.path("event_id").asText(""));
+      assertThat(row.path("code").asText()).isEqualTo("invalid_event");
+      assertThat(row.path("retryable").booleanValue()).isFalse();
+    }
+    assertThat(rejected).containsExactlyInAnyOrderElementsOf(expectedIds);
     boolean valid = true;
     if (finding) {
       for (Finding row : ((ExportFindingsRequest) decoded).getFindingsList()) {

@@ -893,6 +893,9 @@ class WireTransportTest {
         Attributes.builder()
             .put("service.name", "orders")
             .put("process.command", "java")
+            .put("process.owner", "arbitrary-secret")
+            .put("apiKey", "arbitrary-secret")
+            .put(stringArrayKey("links"), asList("https://example.invalid/?token=arbitrary-secret"))
             .put("process.command_line", "java app.jar --password arbitrary-secret")
             .put(
                 stringArrayKey("process.command_args"),
@@ -923,7 +926,8 @@ class WireTransportTest {
                 : ExportFindingsRequest.parseFrom(bytes).getContext();
         assertThat(context.getResource().getAttributesList())
             .extracting(KeyValue::getKey)
-            .doesNotContain("process.command_args", "process.command_line");
+            .doesNotContain(
+                "process.command", "process.owner", "process.command_args", "process.command_line");
         assertThat(context.toString()).doesNotContain("arbitrary-secret");
         Map<String, AttributeValue> attributes = new HashMap<>();
         context
@@ -933,8 +937,6 @@ class WireTransportTest {
         assertThat(attributes)
             .containsEntry(
                 "service.name", AttributeValue.newBuilder().setStringValue("orders").build())
-            .containsEntry(
-                "process.command", AttributeValue.newBuilder().setStringValue("java").build())
             .containsEntry("workers", AttributeValue.newBuilder().setIntValue(4).build())
             .containsEntry("canary", AttributeValue.newBuilder().setBoolValue(true).build())
             .containsEntry("ratio", AttributeValue.newBuilder().setDoubleValue(0.5).build())
@@ -946,7 +948,7 @@ class WireTransportTest {
                             .addValues(AttributeValue.newBuilder().setStringValue("east"))
                             .addValues(AttributeValue.newBuilder().setStringValue("west")))
                     .build())
-            .hasSize(6);
+            .hasSize(5);
         assertThat(sdk.get(stringKey("process.command_line"))).contains("arbitrary-secret");
       } finally {
         exporter.close();
@@ -1015,23 +1017,25 @@ class WireTransportTest {
     }
   }
 
-  @Test
-  void receiverRetryHintCannotExceedTheTotalDeliveryBudget() throws Exception {
+  @ParameterizedTest
+  @ValueSource(ints = {503, 413})
+  void receiverRetryHintCannotExceedTheTotalDeliveryBudget(int status) throws Exception {
     MockWebServer server = server();
     try {
-      server.enqueue(new MockResponse().setResponseCode(503).setHeader("Retry-After", "60"));
+      server.enqueue(new MockResponse().setResponseCode(status).setHeader("Retry-After", "60"));
       System.setProperty("beacon.security.exporter.retry.max_elapsed_ms", "300");
       EvidenceExporter exporter = new EvidenceExporter();
       long start = System.nanoTime();
       try {
         exporter.emit(finding("hint"), Context.root(), false);
-        await(() -> counter(exporter, "security.remote.retry_exhausted") == 1);
+        exporter.emit(finding("second"), Context.root(), false);
+        await(() -> counter(exporter, "security.remote.retry_exhausted") == 2);
       } finally {
         exporter.close();
       }
       assertThat(System.nanoTime() - start).isLessThan(SECONDS.toNanos(2));
       assertThat(server.getRequestCount()).isEqualTo(1);
-      assertThat(exporter.dropped()).isEqualTo(1);
+      assertThat(exporter.dropped()).isEqualTo(2);
     } finally {
       server.shutdown();
     }

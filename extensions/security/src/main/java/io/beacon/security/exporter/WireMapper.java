@@ -39,6 +39,9 @@ import java.util.regex.Pattern;
 
 /** Projects collected structural evidence onto the fixed Security v1 schema. */
 public final class WireMapper {
+  private static final Pattern SENSITIVE_KEY =
+      Pattern.compile(
+          "(?i)^process\\.(?:command|command_args|command_line|owner)$|api[._-]?key|password|token|secret|credential|authorization");
   private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
   private static final Pattern SPAN_ID = Pattern.compile("[0-9a-f]{16}");
   private static final Pattern SNAPSHOT_HASH = Pattern.compile("[0-9a-f]{64}");
@@ -56,10 +59,7 @@ public final class WireMapper {
     Attributes attributes = resourceAttributes;
     attributes.forEach(
         (key, value) -> {
-          // Command lines can contain arbitrary application credentials, not just exporter
-          // settings.
-          if (!key.getKey().equals("process.command_args")
-              && !key.getKey().equals("process.command_line")) {
+          if (!SENSITIVE_KEY.matcher(key.getKey()).find() && !unsafeUrl(value)) {
             resource.addAttributes(keyValue(key.getKey(), value));
           }
         });
@@ -82,6 +82,21 @@ public final class WireMapper {
         .setScope(
             InstrumentationScope.newBuilder().setName(Events.PRODUCT).setVersion(Identity.VERSION))
         .build();
+  }
+
+  private static boolean unsafeUrl(Object value) {
+    if (value instanceof String) {
+      String text = (String) value;
+      return text.contains("://") && (text.contains("@") || text.contains("?"));
+    }
+    if (value instanceof Iterable<?>) {
+      for (Object item : (Iterable<?>) value) {
+        if (unsafeUrl(item)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   public static AttributeValue attribute(Object value) {

@@ -339,4 +339,4 @@
 
 ## Unknown
 
-**70** **Group:** `beacon-java.extensions` **Name:** `security` **Version:** `1.5.2`
+**70** **Group:** `beacon-java.extensions` **Name:** `security` **Version:** `1.5.3`

@@ -19,16 +19,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.Test;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 class DbmSmokeTest {
   @TempDir Path directory;
 
-  @Test
-  void correlatesServerQueriesWithJdbcSpans() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void correlatesServerQueriesWithJdbcSpans(boolean indy) throws Exception {
     try (var postgres = new PostgreSQLContainer("postgres:16.15");
         var mysql = database("mysql:8.4");
         var maria = database("mariadb:11.4")) {
@@ -38,6 +41,7 @@ class DbmSmokeTest {
       maria.start();
       for (String mode : List.of("disabled", "service", "full")) {
         verify(
+            indy,
             mode,
             postgres.getJdbcUrl(),
             "jdbc:mysql://"
@@ -55,6 +59,47 @@ class DbmSmokeTest {
         assertThat(result.getExitCode()).isZero();
         assertThat(result.getStdout())
             .containsPattern("SELECT 314159 # dbm-end;\\r?\\n/\\*db\\.namespace=");
+        if (server == maria) {
+          verifyFirstPrepareLog(result.getStdout());
+        }
+      }
+    }
+  }
+
+  private static void verifyFirstPrepareLog(String log) {
+    for (String mode : List.of("disabled", "service", "full")) {
+      for (boolean server : new boolean[] {true, false}) {
+        String marker = "first_prepare_" + mode + "_" + server;
+        var queries = log.lines().filter(line -> line.contains(marker)).toList();
+        assertThat(queries).hasSize(server ? 3 : 2);
+        // Compare the complete session with the driver's normal initialization and workload.
+        var thread = Pattern.compile("\\s(\\d+) (?:Prepare|Query)\\s").matcher(queries.getFirst());
+        assertThat(thread.find()).isTrue();
+        var command = Pattern.compile("\\s" + thread.group(1) + " (?:Prepare|Execute|Query)\\s");
+        // The image restarts after initialization and can reuse its bootstrap thread IDs.
+        int start = log.lastIndexOf(thread.group(1) + " Connect\ttest@", log.indexOf(marker));
+        assertThat(start).isNotNegative();
+        var session =
+            log.substring(start).lines().filter(line -> command.matcher(line).find()).toList();
+        assertThat(session.getFirst()).containsIgnoringCase("set sql_mode=");
+        assertThat(session.subList(1, session.size())).isEqualTo(queries);
+        for (String line : queries) {
+          assertThat(line).doesNotContain("traceparent");
+          if ("disabled".equals(mode)) {
+            assertThat(line).doesNotContain("/*");
+          } else {
+            assertThat(line)
+                .containsOnlyOnce("service.name='dbm-probe'")
+                .contains("db.system.name='mariadb'", "db.system.alias='orders'");
+            assertThat(line.substring(line.indexOf("/*"), line.indexOf("*/")))
+                .doesNotContain("72301", "72302");
+          }
+        }
+        if (server) {
+          assertThat(queries.getFirst()).contains("Prepare", "SELECT ? AS");
+          assertThat(queries.subList(1, 3))
+              .allSatisfy(line -> assertThat(line).contains("Execute"));
+        }
       }
     }
   }
@@ -76,7 +121,8 @@ class DbmSmokeTest {
         .withStartupTimeout(Duration.ofMinutes(3));
   }
 
-  private void verify(String mode, String postgres, String mysql, String maria) throws Exception {
+  private void verify(boolean indy, String mode, String postgres, String mysql, String maria)
+      throws Exception {
     var spans = new ConcurrentLinkedQueue<Span>();
     var receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     receiver.createContext(
@@ -104,6 +150,7 @@ class DbmSmokeTest {
                   Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                   "-javaagent:" + System.getProperty("agentPath"),
                   "-Djava.io.tmpdir=" + directory,
+                  "-Dotel.javaagent.experimental.indy=" + indy,
                   "-Dotel.instrumentation.jdbc.experimental.sqlcommenter.enabled=true",
                   "-cp",
                   System.getProperty("dbmClasspath"),

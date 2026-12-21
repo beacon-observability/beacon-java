@@ -14,6 +14,7 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.TraceFlags;
 import io.opentelemetry.api.trace.TraceState;
+import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
@@ -21,9 +22,13 @@ public final class DbmProbe {
   private DbmProbe() {}
 
   public static void main(String[] args) throws SQLException {
+    String mode = System.getenv("BEACON_DBM_PROPAGATION_MODE");
     for (String url : args) {
       boolean postgres = url.startsWith("jdbc:postgresql:");
       String system = url.split(":")[1];
+      if (system.equals("mariadb")) {
+        verifyFirstPrepare(url, mode);
+      }
       String view =
           postgres
               ? "query FROM pg_stat_activity WHERE pid = pg_backend_pid()"
@@ -37,7 +42,6 @@ public final class DbmProbe {
       try (var pool = new HikariDataSource(config);
           var connection = pool.getConnection();
           var statement = connection.createStatement()) {
-        String mode = System.getenv("BEACON_DBM_PROPAGATION_MODE");
         String wire = read(statement.executeQuery(direct));
         if ("disabled".equals(mode)) {
           assertThat(wire).isEqualTo(direct);
@@ -105,6 +109,34 @@ public final class DbmProbe {
             } finally {
               request.end();
             }
+          }
+        }
+      }
+    }
+  }
+
+  private static void verifyFirstPrepare(String url, String mode) throws SQLException {
+    // No pool validation query or earlier statement may populate connection metadata.
+    for (boolean server : new boolean[] {true, false}) {
+      try (var connection =
+              DriverManager.getConnection(url + "?useServerPrepStmts=" + server, "test", "test");
+          var prepared =
+              connection.prepareStatement("SELECT ? AS first_prepare_" + mode + "_" + server)) {
+        String previousTrace = null;
+        for (int value : new int[] {72301, 72302}) {
+          Span request =
+              GlobalOpenTelemetry.getTracer("dbm-probe")
+                  .spanBuilder("first")
+                  .setNoParent()
+                  .startSpan();
+          try (var scope = request.makeCurrent()) {
+            assertThat(request.getSpanContext().isValid()).isTrue();
+            assertThat(request.getSpanContext().getTraceId()).isNotEqualTo(previousTrace);
+            previousTrace = request.getSpanContext().getTraceId();
+            prepared.setInt(1, value);
+            assertThat(read(prepared.executeQuery())).isEqualTo(Integer.toString(value));
+          } finally {
+            request.end();
           }
         }
       }

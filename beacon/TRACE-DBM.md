@@ -74,6 +74,9 @@ A DBM block already at either boundary suppresses injection.
 The tooling tests use all 65 [shared vectors](https://github.com/beacon-observability/beacon-spec/blob/96826568a93065c906321b1726124d141a2bcf5f/test-vectors/trace-dbm-context-propagation.json).
 With JDK 25, a JDK 21 toolchain and Docker, run the packaged-agent test against
 PostgreSQL pg_stat_activity and MySQL/MariaDB information_schema.PROCESSLIST.
+The test runs both Classic and Indy instrumentation. MariaDB general logs also verify
+that the first statement on a new connection receives static metadata in both client
+and server prepare modes, without additional SQL or trace IDs across requests.
 
 ```sh
 ./gradlew :javaagent-tooling:test --tests '*DbmPropagationTest' :javaagent:assemble

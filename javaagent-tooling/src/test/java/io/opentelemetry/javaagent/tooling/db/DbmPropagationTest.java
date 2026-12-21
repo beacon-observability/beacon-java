@@ -267,4 +267,37 @@ class DbmPropagationTest {
   void appendsOutsideComments(String system, String sql, boolean append, String expected) {
     assertThat(DbmSql.inject(sql, "/*x*/", system, false, append)).isEqualTo(expected);
   }
+
+  private static Stream<Arguments> postgresHints() {
+    return Stream.of(
+        argumentSet("Single quote", "SELECT '/*+'", false, "/*x*/ SELECT '/*+'"),
+        argumentSet("Escape quote", "SELECT E'it\\'s /*+'", false, "/*x*/ SELECT E'it\\'s /*+'"),
+        argumentSet("Quoted identifier", "SELECT 1 AS \"/*+\"", false, "/*x*/ SELECT 1 AS \"/*+\""),
+        argumentSet("Dollar quote", "SELECT $tag$/*+$tag$", false, "/*x*/ SELECT $tag$/*+$tag$"),
+        argumentSet(
+            "Nested comment",
+            "SELECT /* outer /*+ nested */ */ 1",
+            false,
+            "/*x*/ SELECT /* outer /*+ nested */ */ 1"),
+        argumentSet("Line comment", "SELECT 1 -- /*+", false, "/*x*/ SELECT 1 -- /*+"),
+        argumentSet("Real hint", "SELECT /*+ real */ 1;", false, "SELECT /*+ real */ 1 /*x*/;"),
+        argumentSet(
+            "Hint and active line",
+            "SELECT /*+ real */ 1 -- end;",
+            false,
+            "SELECT /*+ real */ 1 -- end;"),
+        argumentSet(
+            "Hint and newline",
+            "SELECT /*+ real */ 1 -- end;\n",
+            false,
+            "SELECT /*+ real */ 1 -- end;\n/*x*/"),
+        argumentSet("CALL", "CALL p('/*+')", false, "CALL p('/*+') /*x*/"),
+        argumentSet("Forced append", "SELECT '/*+';", true, "SELECT '/*+' /*x*/;"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("postgresHints")
+  void recognizesOnlyTopLevelPostgresHints(String sql, boolean append, String expected) {
+    assertThat(DbmSql.inject(sql, "/*x*/", "postgresql", false, append)).isEqualTo(expected);
+  }
 }

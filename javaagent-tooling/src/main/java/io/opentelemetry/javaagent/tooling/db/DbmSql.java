@@ -40,18 +40,18 @@ final class DbmSql {
         sql.regionMatches(true, start, "CALL", 0, 4)
             && start + 4 < end
             && (isAsciiWhitespace(sql.charAt(start + 4)) || sql.charAt(start + 4) == '(');
-    boolean atEnd =
-        append
-            || call
-            || (scanner.mysql && escape)
-            || (scanner.postgres && sql.contains("/*+"))
-            || (scanner.sqlServer && (prepared || escape));
-    if (atEnd || sql.startsWith("/*", start) || sql.startsWith("*/", last - 2)) {
-      if (!scanner.safe(start, last, atEnd)) {
+    scanner.append =
+        append || call || (scanner.mysql && escape) || (scanner.sqlServer && (prepared || escape));
+    // The substring only triggers a scan. A hint must start a top-level block.
+    if (scanner.append
+        || (scanner.postgres && sql.contains("/*+"))
+        || sql.startsWith("/*", start)
+        || sql.startsWith("*/", last - 2)) {
+      if (!scanner.safe(start, last)) {
         return sql;
       }
     }
-    if (!atEnd) {
+    if (!scanner.append) {
       return sql.substring(0, start) + comment + " " + sql.substring(start);
     }
     // A semicolon before a terminating newline can be part of the line comment.
@@ -74,6 +74,7 @@ final class DbmSql {
   private final boolean mysql;
   private final boolean sqlServer;
   private final boolean oracle;
+  private boolean append;
   private int lastSemicolon = -1;
 
   private DbmSql(String sql, String system) {
@@ -85,11 +86,14 @@ final class DbmSql {
   }
 
   // Skip complete tokens. Only an unquoted boundary block can suppress an injection.
-  private boolean safe(int start, int last, boolean append) {
+  private boolean safe(int start, int last) {
     int i = start;
     while (i < sql.length()) {
       char c = sql.charAt(i);
       if (sql.startsWith("/*", i)) {
+        if (postgres && sql.startsWith("/*+", i)) {
+          append = true;
+        }
         int end = blockEnd(i);
         if (end < 0) {
           return !append;

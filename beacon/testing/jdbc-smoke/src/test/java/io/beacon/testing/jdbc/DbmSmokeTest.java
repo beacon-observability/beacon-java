@@ -53,6 +53,7 @@ class DbmSmokeTest {
       }
       // PostgreSQL indents continuation lines in the server log.
       assertThat(postgres.getLogs())
+          .contains("CALL dbm_call('/*+') /*db.namespace=")
           .containsPattern("SELECT 314159 -- dbm-end;\\n\\s*/\\*db\\.namespace=");
       for (var server : List.of(mysql, maria)) {
         var result = server.execInContainer("cat", "/var/lib/mysql/dbm.log");

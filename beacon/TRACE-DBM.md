@@ -65,8 +65,9 @@ wrappers without the agent are outside this feature.
 
 Comments normally precede SQL after leading whitespace. Enable always-append for routers
 that require the first keyword. CALL, MySQL/MariaDB and SQL Server escape syntax, and
-PostgreSQL optimizer hints also trigger append. PostgreSQL escapes are skipped. Appending
-preserves trailing semicolons and skips active line comments or ambiguous quotes.
+top-level PostgreSQL optimizer hints also trigger append. Hint markers inside quoted SQL,
+line comments or nested comments do not change placement. PostgreSQL escapes are skipped.
+Appending preserves trailing semicolons and skips active line comments or ambiguous quotes.
 A DBM block already at either boundary suppresses injection.
 
 ## Verification

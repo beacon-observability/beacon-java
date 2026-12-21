@@ -17,6 +17,7 @@ import io.opentelemetry.api.trace.TraceState;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 
 public final class DbmProbe {
   private DbmProbe() {}
@@ -55,6 +56,10 @@ public final class DbmProbe {
                 postgres ? "db.namespace='test%7Ctest'" : "db.namespace='test'");
         if ("service".equals(mode)) {
           assertThat(wire).startsWith(direct + " /*").doesNotContain("traceparent");
+          if (postgres) {
+            String forced = direct + " AND '/*+' IS NOT NULL";
+            assertThat(read(statement.executeQuery(forced))).startsWith(forced + " /*");
+          }
           // Check the server log separately. A query view can also contain an inert block
           // mistakenly inserted inside a line comment.
           String query = postgres ? "SELECT 314159 -- dbm-end;\n" : "SELECT 314159 # dbm-end;\r\n";
@@ -63,6 +68,9 @@ public final class DbmProbe {
         }
         assertThat(wire).startsWith("/*").endsWith("*/ " + direct).containsOnlyOnce("traceparent=");
         System.out.println("WIRE root " + wire);
+        if (postgres) {
+          verifyPostgresHints(statement, direct);
+        }
         Span parent =
             Span.wrap(
                 SpanContext.create(
@@ -113,6 +121,35 @@ public final class DbmProbe {
         }
       }
     }
+  }
+
+  private static void verifyPostgresHints(Statement statement, String direct) throws SQLException {
+    // Read pg_stat_activity from the same statement to verify the exact server-side SQL.
+    for (String sql :
+        new String[] {
+          direct + " AND '/*+' IS NOT NULL",
+          direct + " AND E'it\\'s /*+' IS NOT NULL",
+          direct.replace("query FROM", "query AS \"/*+\" FROM"),
+          direct + " AND $tag$/*+$tag$ IS NOT NULL",
+          direct + " /* outer /*+ nested */ */",
+          direct + " -- /*+"
+        }) {
+      assertThat(read(statement.executeQuery(sql)))
+          .startsWith("/*")
+          .containsOnlyOnce("traceparent=")
+          .endsWith("*/ " + sql);
+    }
+    statement.execute("CREATE PROCEDURE dbm_call(text) LANGUAGE SQL AS $$ SELECT 1 $$");
+    statement.execute("CALL dbm_call('/*+')");
+    String hint = direct + " /*+ real */";
+    assertThat(read(statement.executeQuery(hint)))
+        .startsWith(hint + " /*")
+        .containsOnlyOnce("traceparent=");
+    String tail = hint + " -- end;";
+    assertThat(read(statement.executeQuery(tail))).isEqualTo(tail);
+    assertThat(read(statement.executeQuery(tail + "\n")))
+        .startsWith(tail + "\n/*")
+        .containsOnlyOnce("traceparent=");
   }
 
   private static void verifyFirstPrepare(String url, String mode) throws SQLException {

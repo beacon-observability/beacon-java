@@ -24,6 +24,9 @@ dependencies {
     implementation 'io.lettuce:lettuce-core'
     implementation 'org.mongodb:mongodb-driver-sync'
 
+    testRuntimeOnly 'com.mysql:mysql-connector-j:9.4.0'
+    testRuntimeOnly 'org.mariadb.jdbc:mariadb-java-client:3.5.6'
+    testImplementation 'io.opentelemetry:opentelemetry-api:1.48.0'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.14.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.14.4'
     testImplementation 'org.assertj:assertj-core:3.27.7'
@@ -49,6 +52,7 @@ tasks.named('test') {
     def agent = file(providers.gradleProperty('agentPath').get())
     inputs.file(agent)
     systemProperty 'agentPath', agent.absolutePath
+    systemProperty 'dbmClasspath', sourceSets.test.runtimeClasspath.asPath
     systemProperty 'fixturePath', tasks.named('shadowJar').get().archiveFile.get().asFile.absolutePath
     testLogging {
         events 'passed', 'failed'

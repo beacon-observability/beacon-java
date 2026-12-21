@@ -1,0 +1,110 @@
+/*
+ * Copyright The OpenTelemetry Authors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package io.beacon.testing.jdbc;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.TraceFlags;
+import io.opentelemetry.api.trace.TraceState;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+
+public final class DbmProbe {
+  private DbmProbe() {}
+
+  public static void main(String[] args) throws SQLException {
+    for (String url : args) {
+      boolean postgres = url.startsWith("jdbc:postgresql:");
+      String system = url.split(":")[1];
+      String view =
+          postgres
+              ? "query FROM pg_stat_activity WHERE pid = pg_backend_pid()"
+              : "INFO FROM information_schema.PROCESSLIST WHERE ID = CONNECTION_ID()";
+      String direct = "SELECT " + view;
+      HikariConfig config = new HikariConfig();
+      config.setJdbcUrl(url);
+      config.setUsername("test");
+      config.setPassword("test");
+      config.setMaximumPoolSize(1);
+      try (var pool = new HikariDataSource(config);
+          var connection = pool.getConnection();
+          var statement = connection.createStatement()) {
+        String mode = System.getenv("BEACON_DBM_PROPAGATION_MODE");
+        String wire = read(statement.executeQuery(direct));
+        if ("disabled".equals(mode)) {
+          assertThat(wire).isEqualTo(direct);
+          continue;
+        }
+        assertThat(wire)
+            .containsOnlyOnce("service.name='dbm-probe'")
+            .contains(
+                "db.system.name='" + system + "'",
+                "db.system.alias='orders'",
+                postgres ? "db.namespace='test%7Ctest'" : "db.namespace='test'");
+        if ("service".equals(mode)) {
+          assertThat(wire).startsWith(direct + " /*").doesNotContain("traceparent");
+          continue;
+        }
+        assertThat(wire).startsWith("/*").endsWith("*/ " + direct).containsOnlyOnce("traceparent=");
+        System.out.println("WIRE " + wire);
+        Span parent =
+            Span.wrap(
+                SpanContext.create(
+                    "4bf92f3577b34da6a3ce929d0e0e4736",
+                    "00f067aa0ba902b7",
+                    TraceFlags.getDefault(),
+                    TraceState.getDefault()));
+        try (var scope = parent.makeCurrent()) {
+          assertThat(read(statement.executeQuery(direct)))
+              .containsPattern("traceparent='00-4bf92f3577b34da6a3ce929d0e0e4736-[0-9a-f]{16}-00'")
+              .doesNotContain("00f067aa0ba902b7");
+        }
+        String template = direct + " AND ? > 0";
+        try (var prepared = connection.prepareStatement(template)) {
+          String previous = null;
+          String previousComment = null;
+          for (int value : new int[] {78513, 93247}) {
+            Span request =
+                GlobalOpenTelemetry.getTracer("dbm-probe")
+                    .spanBuilder("request")
+                    .setNoParent()
+                    .startSpan();
+            try (var scope = request.makeCurrent()) {
+              assertThat(request.getSpanContext().isValid()).isTrue();
+              assertThat(request.getSpanContext().getTraceId()).isNotEqualTo(previous);
+              previous = request.getSpanContext().getTraceId();
+              prepared.setInt(1, value);
+              String query = read(prepared.executeQuery());
+              assertThat(query)
+                  .containsOnlyOnce("service.name='dbm-probe'")
+                  .doesNotContain("traceparent");
+              String comment = query.substring(0, query.indexOf("*/"));
+              assertThat(comment).doesNotContain(Integer.toString(value));
+              if (previousComment != null) {
+                assertThat(comment).isEqualTo(previousComment);
+              }
+              previousComment = comment;
+            } finally {
+              request.end();
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private static String read(ResultSet results) throws SQLException {
+    try (results) {
+      assertThat(results.next()).isTrue();
+      return results.getString(1);
+    }
+  }
+}

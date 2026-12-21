@@ -151,13 +151,21 @@ class DbmSmokeTest {
     if (mode.equals("full")) {
       var wires =
           Files.readAllLines(log).stream().filter(line -> line.startsWith("WIRE ")).toList();
-      assertThat(wires).hasSize(3);
+      assertThat(wires).hasSize(9);
+      assertThat(wires.stream().filter(line -> line.startsWith("WIRE root "))).hasSize(3);
       for (String wire : wires) {
+        String parent = wire.split(" ", 3)[1];
         assertThat(spans)
             .anySatisfy(
                 span -> {
                   assertThat(span.getKind()).isEqualTo(Span.SpanKind.SPAN_KIND_CLIENT);
-                  assertThat(span.getParentSpanId().isEmpty()).isTrue();
+                  if (parent.equals("root")) {
+                    assertThat(span.getParentSpanId().isEmpty()).isTrue();
+                  } else {
+                    assertThat(HexFormat.of().formatHex(span.getParentSpanId().toByteArray()))
+                        .isEqualTo(parent);
+                    assertThat(span.getSpanId()).isNotEqualTo(span.getParentSpanId());
+                  }
                   assertThat(span.getFlags() & 1).isOne();
                   assertThat(wire)
                       .contains(

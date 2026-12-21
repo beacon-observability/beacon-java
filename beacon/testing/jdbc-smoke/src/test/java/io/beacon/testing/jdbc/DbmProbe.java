@@ -54,7 +54,7 @@ public final class DbmProbe {
           continue;
         }
         assertThat(wire).startsWith("/*").endsWith("*/ " + direct).containsOnlyOnce("traceparent=");
-        System.out.println("WIRE " + wire);
+        System.out.println("WIRE root " + wire);
         Span parent =
             Span.wrap(
                 SpanContext.create(
@@ -81,6 +81,11 @@ public final class DbmProbe {
               assertThat(request.getSpanContext().isValid()).isTrue();
               assertThat(request.getSpanContext().getTraceId()).isNotEqualTo(previous);
               previous = request.getSpanContext().getTraceId();
+              String child = read(statement.executeQuery(direct));
+              assertThat(child)
+                  .containsOnlyOnce("traceparent='00-" + request.getSpanContext().getTraceId() + "-")
+                  .doesNotContain("-" + request.getSpanContext().getSpanId() + "-");
+              System.out.println("WIRE " + request.getSpanContext().getSpanId() + " " + child);
               prepared.setInt(1, value);
               String query = read(prepared.executeQuery());
               assertThat(query)

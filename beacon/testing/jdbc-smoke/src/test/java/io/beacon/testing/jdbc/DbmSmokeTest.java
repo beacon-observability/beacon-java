@@ -32,6 +32,7 @@ class DbmSmokeTest {
     try (var postgres = new PostgreSQLContainer("postgres:16.15");
         var mysql = database("mysql:8.4");
         var maria = database("mariadb:11.4")) {
+      postgres.withCommand("postgres", "-c", "log_statement=all");
       postgres.start();
       mysql.start();
       maria.start();
@@ -45,6 +46,15 @@ class DbmSmokeTest {
                 + mysql.getMappedPort(3306)
                 + "/test?allowPublicKeyRetrieval=true&useSSL=false",
             "jdbc:mariadb://" + maria.getHost() + ":" + maria.getMappedPort(3306) + "/test");
+      }
+      // PostgreSQL indents continuation lines in the server log.
+      assertThat(postgres.getLogs())
+          .containsPattern("SELECT 314159 -- dbm-end;\\n\\s*/\\*db\\.namespace=");
+      for (var server : List.of(mysql, maria)) {
+        var result = server.execInContainer("cat", "/var/lib/mysql/dbm.log");
+        assertThat(result.getExitCode()).isZero();
+        assertThat(result.getStdout())
+            .containsPattern("SELECT 314159 # dbm-end;\\r?\\n/\\*db\\.namespace=");
       }
     }
   }
@@ -61,6 +71,7 @@ class DbmSmokeTest {
                 "test",
                 "MYSQL_PASSWORD",
                 "test"))
+        .withCommand("--general-log=1", "--general-log-file=/var/lib/mysql/dbm.log")
         .withExposedPorts(3306)
         .withStartupTimeout(Duration.ofMinutes(3));
   }

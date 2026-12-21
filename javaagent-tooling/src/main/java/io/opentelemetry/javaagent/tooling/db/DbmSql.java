@@ -54,7 +54,8 @@ final class DbmSql {
     if (!atEnd) {
       return sql.substring(0, start) + comment + " " + sql.substring(start);
     }
-    int index = sql.charAt(end - 1) == ';' ? end - 1 : sql.length();
+    // A semicolon before a terminating newline can be part of the line comment.
+    int index = scanner.lastSemicolon == end - 1 ? end - 1 : sql.length();
     return sql.substring(0, index)
         + (isAsciiWhitespace(sql.charAt(index - 1)) ? "" : " ")
         + comment
@@ -73,6 +74,7 @@ final class DbmSql {
   private final boolean mysql;
   private final boolean sqlServer;
   private final boolean oracle;
+  private int lastSemicolon = -1;
 
   private DbmSql(String sql, String system) {
     this.sql = sql;
@@ -122,6 +124,9 @@ final class DbmSql {
                 && sql.regionMatches(true, i - 1, "E", 0, 1);
         i = quoteEnd(i, c == '[' ? ']' : c, escape);
       } else {
+        if (c == ';') {
+          lastSemicolon = i;
+        }
         i++;
       }
       if (i < 0) {

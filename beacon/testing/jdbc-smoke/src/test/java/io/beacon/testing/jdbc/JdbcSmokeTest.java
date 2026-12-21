@@ -120,6 +120,7 @@ class JdbcSmokeTest {
     try {
       List<String> command = new ArrayList<>();
       command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+      command.add("-Djava.io.tmpdir=" + directory);
       command.add("-javaagent:" + System.getProperty("agentPath"));
       command.add("-jar");
       command.add(System.getProperty("fixturePath"));

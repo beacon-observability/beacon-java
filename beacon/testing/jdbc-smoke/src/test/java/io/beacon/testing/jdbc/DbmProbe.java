@@ -51,6 +51,10 @@ public final class DbmProbe {
                 postgres ? "db.namespace='test%7Ctest'" : "db.namespace='test'");
         if ("service".equals(mode)) {
           assertThat(wire).startsWith(direct + " /*").doesNotContain("traceparent");
+          // Check the server log separately. A query view can also contain an inert block
+          // mistakenly inserted inside a line comment.
+          String query = postgres ? "SELECT 314159 -- dbm-end;\n" : "SELECT 314159 # dbm-end;\r\n";
+          assertThat(read(statement.executeQuery(query))).isEqualTo("314159");
           continue;
         }
         assertThat(wire).startsWith("/*").endsWith("*/ " + direct).containsOnlyOnce("traceparent=");
@@ -83,7 +87,8 @@ public final class DbmProbe {
               previous = request.getSpanContext().getTraceId();
               String child = read(statement.executeQuery(direct));
               assertThat(child)
-                  .containsOnlyOnce("traceparent='00-" + request.getSpanContext().getTraceId() + "-")
+                  .containsOnlyOnce(
+                      "traceparent='00-" + request.getSpanContext().getTraceId() + "-")
                   .doesNotContain("-" + request.getSpanContext().getSpanId() + "-");
               System.out.println("WIRE " + request.getSpanContext().getSpanId() + " " + child);
               prepared.setInt(1, value);

@@ -228,4 +228,43 @@ class DbmPropagationTest {
         .hasSize(2)
         .allSatisfy(message -> assertThat(message).doesNotContain("sensitive"));
   }
+
+  private static Stream<Arguments> appendBoundaries() {
+    return Stream.of(
+        argumentSet("LF", "postgresql", "SELECT 1 -- note;\n", true, "SELECT 1 -- note;\n/*x*/"),
+        argumentSet(
+            "PostgreSQL CR", "postgresql", "SELECT 1 -- 字;\r", true, "SELECT 1 -- 字;\r/*x*/"),
+        argumentSet(
+            "MySQL CRLF", "mysql", "SELECT 1 # note;\r\n", true, "SELECT 1 # note;\r\n/*x*/"),
+        argumentSet("MariaDB LF", "mariadb", "SELECT 1 # 注释;\n", true, "SELECT 1 # 注释;\n/*x*/"),
+        argumentSet("MySQL bare CR", "mysql", "SELECT 1 # note;\r", true, "SELECT 1 # note;\r"),
+        argumentSet(
+            "Unterminated line", "postgresql", "SELECT 1 -- note;", true, "SELECT 1 -- note;"),
+        argumentSet(
+            "CALL fallback", "mysql", "CALL p() -- note;\n", false, "CALL p() -- note;\n/*x*/"),
+        argumentSet(
+            "Real terminator",
+            "postgresql",
+            "SELECT '字;' -- note;\n;\t",
+            true,
+            "SELECT '字;' -- note;\n/*x*/;\t"),
+        argumentSet(
+            "Block and literal",
+            "mariadb",
+            "SELECT ';' /* ; */;\n",
+            true,
+            "SELECT ';' /* ; */ /*x*/;\n"),
+        argumentSet(
+            "Trailing whitespace",
+            "mysql",
+            "SELECT 1 -- note; \r\n  ",
+            true,
+            "SELECT 1 -- note; \r\n  /*x*/"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("appendBoundaries")
+  void appendsOutsideComments(String system, String sql, boolean append, String expected) {
+    assertThat(DbmSql.inject(sql, "/*x*/", system, false, append)).isEqualTo(expected);
+  }
 }

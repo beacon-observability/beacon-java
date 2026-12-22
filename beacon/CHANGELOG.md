@@ -8,7 +8,9 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ### Added
 
-- Enable optional [JDBC database monitoring comments](TRACE-DBM.md) with `BEACON_DBM_PROPAGATION_MODE=service` or `full`. The default is disabled.
+- Set `BEACON_DBM_PROPAGATION_MODE=service` to include service and database metadata in [synchronous JDBC SQL comments](https://github.com/beacon-observability/beacon-java/blob/v1.5.4/beacon/TRACE-DBM.md). The default is `disabled`. In `full` mode, eligible direct PostgreSQL, MySQL and MariaDB statements also carry the database span’s `traceparent`. Prepared statements, Oracle and SQL Server receive only static metadata. Comments can appear in database logs. ([#93](https://github.com/beacon-observability/beacon-java/pull/93))
+
+**Full Changelog**: [v1.5.3...v1.5.4](https://github.com/beacon-observability/beacon-java/compare/v1.5.3...v1.5.4)
 
 ## Version 1.5.3 (2026-12-15)
 

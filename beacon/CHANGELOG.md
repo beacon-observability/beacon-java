@@ -4,6 +4,8 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Unreleased
 
+## Version 1.5.4 (2026-12-22)
+
 ### Added
 
 - Enable optional [JDBC database monitoring comments](TRACE-DBM.md) with `BEACON_DBM_PROPAGATION_MODE=service` or `full`. The default is disabled.

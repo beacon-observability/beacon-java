@@ -7,10 +7,13 @@ package io.opentelemetry.javaagent.instrumentation.jdbc;
 
 import static io.opentelemetry.javaagent.extension.matcher.AgentElementMatchers.hasClassesNamed;
 import static io.opentelemetry.javaagent.extension.matcher.AgentElementMatchers.implementsInterface;
-import static net.bytebuddy.matcher.ElementMatchers.nameStartsWith;
+import static net.bytebuddy.matcher.ElementMatchers.isBridge;
+import static net.bytebuddy.matcher.ElementMatchers.isPublic;
+import static net.bytebuddy.matcher.ElementMatchers.isStatic;
 import static net.bytebuddy.matcher.ElementMatchers.named;
+import static net.bytebuddy.matcher.ElementMatchers.not;
 import static net.bytebuddy.matcher.ElementMatchers.returns;
-import static net.bytebuddy.matcher.ElementMatchers.takesArgument;
+import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
 import io.opentelemetry.instrumentation.jdbc.internal.JdbcConnectionUrlParser;
 import io.opentelemetry.instrumentation.jdbc.internal.JdbcData;
@@ -39,10 +42,13 @@ class DriverInstrumentation implements TypeInstrumentation {
   @Override
   public void transform(TypeTransformer transformer) {
     transformer.applyAdviceToMethod(
-        nameStartsWith("connect")
-            .and(takesArgument(0, String.class))
-            .and(takesArgument(1, Properties.class))
-            .and(returns(named("java.sql.Connection"))),
+        named("connect")
+            .and(isPublic())
+            .and(not(isStatic()))
+            .and(takesArguments(String.class, Properties.class))
+            // Match covariant implementations once, skipping the compiler-generated bridge.
+            .and(not(isBridge()))
+            .and(returns(implementsInterface(named("java.sql.Connection")))),
         getClass().getName() + "$DriverAdvice");
   }
 

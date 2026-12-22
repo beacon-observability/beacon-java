@@ -8,6 +8,8 @@ package io.opentelemetry.javaagent.instrumentation.jdbc;
 import static io.opentelemetry.javaagent.instrumentation.jdbc.JdbcSingletons.statementInstrumenter;
 import static java.util.Collections.emptyList;
 
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
 import io.opentelemetry.instrumentation.jdbc.internal.DbRequest;
@@ -67,7 +69,7 @@ public class JdbcAdviceScope {
     Context parentContext = Context.current();
     DbRequest request = requestSupplier.get();
     if (request == null || !statementInstrumenter().shouldStart(parentContext, request)) {
-      return new JdbcAdviceScope(callDepth, null, null, null);
+      return new JdbcAdviceScope(callDepth, request, null, null);
     }
 
     Context context = statementInstrumenter().start(parentContext, request);
@@ -92,6 +94,23 @@ public class JdbcAdviceScope {
         return DbRequest.create(
             statement, batchInfo.getQueryTexts(), batchInfo.getBatchSize(), false);
       }
+    }
+  }
+
+  public String annotate(String sql, SpanContext parent) {
+    if (request == null) {
+      return sql;
+    }
+    try {
+      SpanContext client = context == null ? null : Span.fromContext(context).getSpanContext();
+      // A no-op tracer can return the parent unchanged. Its ID is not a JDBC execution ID.
+      if (client != null && parent.getSpanId().equals(client.getSpanId())) {
+        client = null;
+      }
+      return JdbcSingletons.annotate(sql, request.getDbInfo(), false, client);
+    } catch (Throwable ignored) {
+      // Always return the scope to exit advice so it can close the span and restore call depth.
+      return sql;
     }
   }
 

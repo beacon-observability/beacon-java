@@ -14,8 +14,10 @@ import static net.bytebuddy.matcher.ElementMatchers.namedOneOf;
 import static net.bytebuddy.matcher.ElementMatchers.takesArgument;
 import static net.bytebuddy.matcher.ElementMatchers.takesNoArguments;
 
+import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.instrumentation.jdbc.internal.JdbcData;
 import io.opentelemetry.javaagent.bootstrap.CallDepth;
+import io.opentelemetry.javaagent.bootstrap.Java8BytecodeBridge;
 import io.opentelemetry.javaagent.extension.instrumentation.TypeInstrumentation;
 import io.opentelemetry.javaagent.extension.instrumentation.TypeTransformer;
 import java.sql.PreparedStatement;
@@ -74,6 +76,12 @@ class StatementInstrumentation implements TypeInstrumentation {
         return new Object[] {null, sql};
       }
 
+      if (JdbcSingletons.dbmEnabled()) {
+        SpanContext parent = Java8BytecodeBridge.currentSpan().getSpanContext();
+        JdbcAdviceScope scope =
+            JdbcAdviceScope.startStatement(CallDepth.forClass(Statement.class), sql, statement);
+        return new Object[] {scope, scope.annotate(sql, parent)};
+      }
       String processedSql = JdbcSingletons.processSql(statement, sql, true);
       return new Object[] {
         JdbcAdviceScope.startStatement(CallDepth.forClass(Statement.class), sql, statement),

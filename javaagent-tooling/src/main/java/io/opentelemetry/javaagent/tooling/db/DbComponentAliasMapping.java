@@ -92,7 +92,7 @@ final class DbComponentAliasMapping {
   }
 
   @Nullable
-  private static String normalizeSystem(String system) {
+  static String normalizeSystem(String system) {
     // Validate ASCII before lowercasing so Unicode case folds cannot produce valid keys.
     if (!SYSTEM_KEY.matcher(system).matches()) {
       return null;
@@ -101,7 +101,7 @@ final class DbComponentAliasMapping {
     return SYSTEM_ALIASES.getOrDefault(lowercase, lowercase);
   }
 
-  private static String trimAsciiWhitespace(String value) {
+  static String trimAsciiWhitespace(String value) {
     int start = 0;
     int end = value.length();
     while (start < end && isAsciiWhitespace(value.charAt(start))) {
@@ -113,7 +113,7 @@ final class DbComponentAliasMapping {
     return value.substring(start, end);
   }
 
-  private static boolean isAsciiWhitespace(char value) {
+  static boolean isAsciiWhitespace(char value) {
     return value == ' ' || (value >= '\t' && value <= '\r');
   }
 

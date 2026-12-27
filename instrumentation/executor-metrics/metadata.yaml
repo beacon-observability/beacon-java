@@ -1,0 +1,15 @@
+display_name: Java Executor Metrics
+disabled_by_default: true
+description: >
+  Reports JVM executor metrics for ThreadPoolExecutor (excluding scheduled pools)
+  and Java 21+ thread-per-task executors.
+library_link: https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ThreadPoolExecutor.html
+configurations:
+  - name: otel.instrumentation.executor-metrics.experimental.name-normalization
+    declarative_name: java.executor_metrics.name_normalization/development
+    description: >
+      Replace trailing digits (trailing) or every digit group (all) in the first worker name.
+    type: string
+    default: trailing
+    examples:
+      - all

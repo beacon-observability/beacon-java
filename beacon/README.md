@@ -16,6 +16,7 @@ Links below are relative to this file; run all commands from the repository root
 
 ## Maintenance resources
 
+- [JVM executor metrics](EXECUTOR-METRICS.md) covers opt-in worker, queue and task monitoring.
 - [Pinned provenance and adopted baseline](upstream.lock.json): the import record is historical fact. The upstream fields identify the currently adopted official release ancestor; they do not imply that the code is identical to upstream.
 - [Upstream synchronization](UPSTREAM.md): initial setup, pinning a target commit, and synchronization steps.
 - [Beacon Changelog](CHANGELOG.md): product version changes, upstream upgrades, and compatibility notes. Detailed code differences and test evidence belong in Git and pull requests.

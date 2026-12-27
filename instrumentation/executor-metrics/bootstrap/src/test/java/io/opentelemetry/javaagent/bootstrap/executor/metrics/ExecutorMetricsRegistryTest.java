@@ -1,0 +1,181 @@
+/*
+ * Copyright The OpenTelemetry Authors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package io.opentelemetry.javaagent.bootstrap.executor.metrics;
+
+import static io.opentelemetry.api.common.AttributeKey.stringKey;
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.data.LongPointData;
+import io.opentelemetry.sdk.metrics.data.MetricData;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import java.lang.ref.WeakReference;
+import java.util.Collection;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+class ExecutorMetricsRegistryTest {
+  private final InMemoryMetricReader reader = InMemoryMetricReader.create();
+  private final SdkMeterProvider provider =
+      SdkMeterProvider.builder().registerMetricReader(reader).build();
+  private final ExecutorMetricsRegistry registry =
+      new ExecutorMetricsRegistry(provider.get("test"), "trailing");
+
+  @AfterEach
+  void close() {
+    provider.close();
+  }
+
+  @Test
+  void normalize() {
+    assertThat(ExecutorMetricsRegistry.normalize(" pool-1-thread-3 ", "trailing"))
+        .isEqualTo("pool-1-thread-*");
+    assertThat(ExecutorMetricsRegistry.normalize("pool-1-thread-3", "all"))
+        .isEqualTo("pool-*-thread-*");
+    assertThat(ExecutorMetricsRegistry.normalize("pool-1-thread-3", "invalid"))
+        .isEqualTo("pool-1-thread-*");
+    assertThat(ExecutorMetricsRegistry.normalize(null, "all")).isEqualTo("unknown");
+    assertThat(ExecutorMetricsRegistry.normalize("", "all")).isEqualTo("unknown");
+    assertThat(ExecutorMetricsRegistry.normalize("   ", "all")).isEqualTo("unknown");
+  }
+
+  @Test
+  void boundIncludesOwnersAndTypes() {
+    SeriesAggregator first = registry.resolve("first", "pool", "orders", null);
+    for (int i = 0; i < 512; i++) {
+      registry.resolve("worker-" + i + "-name", "pool", "orders", null);
+    }
+    assertThat(registry.size()).isEqualTo(256);
+    assertThat(registry.resolve("first", "pool", "orders", null)).isSameAs(first);
+    SeriesAggregator overflow = registry.resolve("extra", "pool", "orders", null);
+    assertThat(overflow.attributes.get(stringKey("jvm.executor.name"))).isEqualTo("unknown");
+    assertThat(overflow.attributes.get(stringKey("jvm.executor.owner.name"))).isEqualTo("orders");
+    for (int i = 0; i < 512; i++) {
+      assertThat(registry.resolve("extra", "type" + i, "owner" + i, null)).isNull();
+    }
+    assertThat(registry.size()).isEqualTo(256);
+  }
+
+  private static class Pool extends ThreadPoolExecutor {
+    long tasks;
+
+    Pool(long tasks) {
+      super(1, 1, 0, SECONDS, new LinkedBlockingQueue<>());
+      this.tasks = tasks;
+    }
+
+    @Override
+    public long getCompletedTaskCount() {
+      return tasks;
+    }
+  }
+
+  private ExecutorRegistration start(Pool pool) {
+    ExecutorRegistration registration = new ExecutorRegistration(10, null);
+    registration.reregister("orders", "all");
+    registration.reject();
+    registration.start(registry, pool, "pool-2-thread-3");
+    registration.reregister("other", "trailing");
+    registration.reject();
+    return registration;
+  }
+
+  private void totals(long completed, long rejected) {
+    Collection<MetricData> metrics = reader.collectAllMetrics();
+    assertThat(value(metrics, "task.completed")).isEqualTo(completed);
+    assertThat(value(metrics, "task.rejected")).isEqualTo(rejected);
+  }
+
+  private static long value(Collection<MetricData> metrics, String suffix) {
+    MetricData metric =
+        metrics.stream()
+            .filter(m -> m.getName().equals("jvm.executor." + suffix))
+            .findFirst()
+            .get();
+    Collection<LongPointData> points = metric.getLongSumData().getPoints();
+    assertThat(points).hasSize(1);
+    LongPointData point = points.iterator().next();
+    assertThat(point.getAttributes().get(stringKey("jvm.executor.owner.name"))).isEqualTo("orders");
+    assertThat(point.getAttributes().get(stringKey("jvm.executor.name")))
+        .isEqualTo("pool-*-thread-*");
+    return point.getValue();
+  }
+
+  @Test
+  void retirementAndReopening() {
+    Pool first = new Pool(3);
+    Pool second = new Pool(5);
+    ExecutorRegistration a = start(first);
+    ExecutorRegistration b = start(second);
+    totals(8, 4);
+    first.tasks++;
+    a.close(first);
+    a.close(first);
+    totals(9, 4);
+    b.close(second);
+    totals(9, 4);
+    assertThat(reader.collectAllMetrics())
+        .extracting(MetricData::getName)
+        .containsExactly("jvm.executor.task.rejected");
+    Pool third = new Pool(7);
+    ExecutorRegistration c = start(third);
+    totals(16, 6);
+    c.close(third);
+  }
+
+  private WeakReference<Pool> abandoned() {
+    Pool pool = new Pool(4);
+    start(pool);
+    totals(7, 4);
+    return new WeakReference<>(pool);
+  }
+
+  @Test
+  void garbageCollection() {
+    Pool pool = new Pool(3);
+    ExecutorRegistration registration = start(pool);
+    WeakReference<Pool> abandoned = abandoned();
+    await()
+        .untilAsserted(
+            () -> {
+              System.gc();
+              assertThat(abandoned.get()).isNull();
+            });
+    totals(7, 4);
+    registration.close(pool);
+    totals(7, 4);
+    assertThat(reader.collectAllMetrics())
+        .extracting(MetricData::getName)
+        .containsExactly("jvm.executor.task.rejected");
+  }
+
+  @Test
+  void closeDuringRegistration() throws Exception {
+    ExecutorService worker = Executors.newFixedThreadPool(2);
+    try {
+      for (int i = 0; i < 100; i++) {
+        Pool pool = new Pool(1);
+        ExecutorRegistration registration = new ExecutorRegistration(1, null);
+        Future<?> start = worker.submit(() -> registration.start(registry, pool, "worker"));
+        Future<?> close = worker.submit(() -> registration.close(pool));
+        start.get(10, SECONDS);
+        close.get(10, SECONDS);
+        reader.collectAllMetrics();
+        assertThat(reader.collectAllMetrics())
+            .noneMatch(metric -> metric.getName().endsWith("completed"));
+      }
+    } finally {
+      worker.shutdownNow();
+    }
+  }
+}

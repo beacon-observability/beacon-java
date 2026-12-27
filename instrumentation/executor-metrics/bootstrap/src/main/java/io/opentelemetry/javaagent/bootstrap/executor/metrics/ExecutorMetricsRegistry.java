@@ -28,6 +28,18 @@ final class ExecutorMetricsRegistry {
   ExecutorMetricsRegistry(Meter meter, String normalization) {
     metrics = new JvmExecutorMetrics(meter);
     this.normalization = normalization;
+    // Neither standard executor may consume the other's unowned overflow slot.
+    reserve("java.util.concurrent.ThreadPoolExecutor");
+    reserve("java.util.concurrent.ThreadPerTaskExecutor");
+  }
+
+  private void reserve(String type) {
+    Attributes key =
+        Attributes.builder()
+            .put("jvm.executor.type", type)
+            .put("jvm.executor.name", "unknown")
+            .build();
+    series.put(key, new SeriesAggregator(metrics, key));
   }
 
   static String normalize(@Nullable String name, String mode) {

@@ -66,12 +66,14 @@ Pools with matching name, type and owner share totals. A limit or capacity at le
 `Integer.MAX_VALUE` makes that dimension unbounded for the group. During shutdown,
 metrics continue while tasks drain. After termination the agent retains cumulative
 counts for reuse and stops reporting instantaneous measurements for empty groups.
+Rejected submissions to an already terminated worker pool still count under its original identity.
 For a pool garbage collected without shutdown, only completed tasks seen by the
 last collection are retained. A pool collected before its first observation can
 therefore contribute zero completed tasks.
 
 The process tracks at most 256 groups, including one reserved `unknown` group per
-admitted type and owner. At the limit, new names use that group. New type and owner
+admitted type and owner. Both standard executor types always have a reserved group
+without an owner. At the limit, new names use that group. New type and owner
 combinations without a reserved group are skipped. The agent warns once. Choose
 stable prefixes without request IDs or other dynamic values.
 

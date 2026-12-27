@@ -11,6 +11,7 @@ muzzle {
 dependencies {
   bootstrap(project(":instrumentation:executor-metrics:bootstrap"))
   testInstrumentation(project(":instrumentation:executors:javaagent"))
+  testCompileOnly(project(":instrumentation:executor-metrics:bootstrap"))
   testImplementation(project(":instrumentation:executor-metrics:testing"))
 }
 
@@ -56,6 +57,7 @@ tasks.check {
 testing.suites.register<JvmTestSuite>("declarativeConfigTest") {
   sources.java.setSrcDirs(listOf("src/test/java"))
   dependencies {
+    compileOnly(project(":instrumentation:executor-metrics:bootstrap"))
     implementation(project(":instrumentation:executor-metrics:testing"))
   }
   targets.all {

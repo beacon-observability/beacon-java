@@ -66,6 +66,11 @@ public final class ExecutorRegistration {
     }
   }
 
+  @Nullable
+  synchronized SeriesAggregator boundSeries() {
+    return series;
+  }
+
   void reject() {
     SeriesAggregator target;
     synchronized (this) {

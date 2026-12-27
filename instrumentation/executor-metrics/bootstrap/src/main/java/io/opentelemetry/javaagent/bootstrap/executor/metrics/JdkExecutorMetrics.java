@@ -20,14 +20,18 @@ import java.util.concurrent.ThreadPoolExecutor;
 
 public final class JdkExecutorMetrics {
   private static final String SCOPE = "io.opentelemetry.executor-metrics";
+  private static volatile VirtualField<ThreadPoolExecutor, ExecutorRegistration> poolField;
   private static volatile VirtualField<Executor, ExecutorRegistration> perTaskField;
 
   public static void reregister(Executor executor, String owner, String normalization) {
-    if (perTaskField != null) {
-      ExecutorRegistration registration = perTaskField.get(executor);
-      if (registration != null) {
-        registration.reregister(owner, normalization);
-      }
+    ExecutorRegistration registration;
+    if (executor instanceof ThreadPoolExecutor) {
+      registration = poolField == null ? null : poolField.get((ThreadPoolExecutor) executor);
+    } else {
+      registration = perTaskField == null ? null : perTaskField.get(executor);
+    }
+    if (registration != null) {
+      registration.reregister(owner, normalization);
     }
   }
 
@@ -53,6 +57,7 @@ public final class JdkExecutorMetrics {
       ThreadPoolExecutor pool,
       BlockingQueue<?> queue) {
     if (!(pool instanceof ScheduledThreadPoolExecutor)) {
+      poolField = field;
       field.set(
           pool, new ExecutorRegistration((long) queue.size() + queue.remainingCapacity(), null));
     }
@@ -71,14 +76,35 @@ public final class JdkExecutorMetrics {
     }
   }
 
-  public static void reject(ExecutorRegistration registration) {
+  public static void reject(
+      ExecutorRegistration registration,
+      VirtualField<ThreadPoolExecutor, SeriesAggregator> retired,
+      ThreadPoolExecutor pool) {
     if (registration != null) {
       registration.reject();
+    } else {
+      SeriesAggregator series = retired.get(pool);
+      if (series != null) {
+        series.reject(1);
+      }
     }
   }
 
-  public static <T extends Executor> void unregister(
-      VirtualField<T, ExecutorRegistration> field, T executor) {
+  public static void unregisterPool(
+      VirtualField<ThreadPoolExecutor, ExecutorRegistration> field,
+      VirtualField<ThreadPoolExecutor, SeriesAggregator> retired,
+      ThreadPoolExecutor pool) {
+    ExecutorRegistration registration = field.get(pool);
+    if (registration != null && pool.isTerminated()) {
+      // reject() can still run after termination. Publish its identity before detaching live state.
+      retired.set(pool, registration.boundSeries());
+      field.set(pool, null);
+      registration.close(pool);
+    }
+  }
+
+  public static void unregisterPerTask(
+      VirtualField<Executor, ExecutorRegistration> field, Executor executor) {
     ExecutorRegistration registration = field.get(executor);
     if (registration != null && ((ExecutorService) executor).isTerminated()) {
       field.set(executor, null);

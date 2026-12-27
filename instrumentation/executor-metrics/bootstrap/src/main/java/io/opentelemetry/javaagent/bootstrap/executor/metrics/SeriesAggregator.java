@@ -14,7 +14,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
 import javax.annotation.Nullable;
 
-final class SeriesAggregator {
+public final class SeriesAggregator {
   private final JvmExecutorMetrics metrics;
   final Attributes attributes;
   private final Attributes active;

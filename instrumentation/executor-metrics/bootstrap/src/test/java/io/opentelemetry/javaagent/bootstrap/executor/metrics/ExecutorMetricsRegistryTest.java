@@ -6,10 +6,12 @@
 package io.opentelemetry.javaagent.bootstrap.executor.metrics;
 
 import static io.opentelemetry.api.common.AttributeKey.stringKey;
+import static java.util.Collections.emptySet;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.data.LongPointData;
 import io.opentelemetry.sdk.metrics.data.MetricData;
@@ -64,6 +66,47 @@ class ExecutorMetricsRegistryTest {
       assertThat(registry.resolve("extra", "type" + i, "owner" + i, null)).isNull();
     }
     assertThat(registry.size()).isEqualTo(256);
+  }
+
+  @Test
+  void bothStandardExecutorsHaveReservedOverflowSlots() {
+    String worker = ThreadPoolExecutor.class.getName();
+    String perTask = "java.util.concurrent.ThreadPerTaskExecutor";
+    for (int i = 0; i < 512; i++) {
+      registry.resolve("name-" + i + "-worker", worker, null, null);
+    }
+    for (String type : new String[] {worker, perTask}) {
+      SeriesAggregator fallback = registry.resolve("new", type, null, null);
+      assertThat(fallback.attributes)
+          .isEqualTo(
+              Attributes.builder()
+                  .put("jvm.executor.name", "unknown")
+                  .put("jvm.executor.type", type)
+                  .build());
+    }
+    assertThat(registry.size()).isEqualTo(256);
+  }
+
+  @Test
+  void rapidRetirementReleasesSdkCallback() {
+    WeakReference<SeriesAggregator> series = retireBeforeFirstCollection();
+    assertThat(reader.collectAllMetrics()).isEmpty();
+    // A registered method reference would keep the series reachable through the live SDK.
+    await()
+        .untilAsserted(
+            () -> {
+              System.gc();
+              assertThat(series.get()).isNull();
+            });
+  }
+
+  private WeakReference<SeriesAggregator> retireBeforeFirstCollection() {
+    SeriesAggregator series =
+        new SeriesAggregator(new JvmExecutorMetrics(provider.get("rapid")), Attributes.empty());
+    ActivePoolRef ref = new ActivePoolRef(Runnable::run, 0, new WeakReference<>(emptySet()));
+    series.add(ref);
+    series.retire(ref, 0);
+    return new WeakReference<>(series);
   }
 
   private static class Pool extends ThreadPoolExecutor {

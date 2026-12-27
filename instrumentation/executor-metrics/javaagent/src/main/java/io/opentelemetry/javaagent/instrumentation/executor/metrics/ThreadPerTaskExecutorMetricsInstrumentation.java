@@ -55,7 +55,7 @@ class ThreadPerTaskExecutorMetricsInstrumentation implements TypeInstrumentation
   public static class TerminationAdvice {
     @Advice.OnMethodExit(suppress = Throwable.class, inline = false)
     public static void onExit(@Advice.This Executor pool) {
-      JdkExecutorMetrics.unregister(VirtualFieldHelper.PER_TASK, pool);
+      JdkExecutorMetrics.unregisterPerTask(VirtualFieldHelper.PER_TASK, pool);
     }
   }
 }

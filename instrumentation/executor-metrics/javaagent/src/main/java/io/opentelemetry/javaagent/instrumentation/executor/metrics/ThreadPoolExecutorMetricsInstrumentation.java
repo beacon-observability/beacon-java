@@ -5,6 +5,7 @@
 
 package io.opentelemetry.javaagent.instrumentation.executor.metrics;
 
+import static io.opentelemetry.javaagent.extension.matcher.AgentElementMatchers.methodIsDeclaredByType;
 import static net.bytebuddy.matcher.ElementMatchers.isConstructor;
 import static net.bytebuddy.matcher.ElementMatchers.named;
 import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
@@ -27,13 +28,18 @@ class ThreadPoolExecutorMetricsInstrumentation implements TypeInstrumentation {
   @Override
   public void transform(TypeTransformer transformer) {
     transformer.applyAdviceToMethod(
-        isConstructor().and(takesArguments(7)), getClass().getName() + "$ConstructorAdvice");
+        methodIsDeclaredByType(typeMatcher()).and(isConstructor()).and(takesArguments(7)),
+        getClass().getName() + "$ConstructorAdvice");
     transformer.applyAdviceToMethod(
-        named("runWorker").and(takesArguments(1)), getClass().getName() + "$WorkerAdvice");
+        methodIsDeclaredByType(typeMatcher()).and(named("runWorker")).and(takesArguments(1)),
+        getClass().getName() + "$WorkerAdvice");
     transformer.applyAdviceToMethod(
-        named("tryTerminate").and(takesArguments(0)), getClass().getName() + "$TerminationAdvice");
+        methodIsDeclaredByType(typeMatcher()).and(named("tryTerminate")).and(takesArguments(0)),
+        getClass().getName() + "$TerminationAdvice");
     transformer.applyAdviceToMethod(
-        named("reject").and(takesArguments(Runnable.class)),
+        methodIsDeclaredByType(typeMatcher())
+            .and(named("reject"))
+            .and(takesArguments(Runnable.class)),
         getClass().getName() + "$RejectAdvice");
   }
 
@@ -59,7 +65,7 @@ class ThreadPoolExecutorMetricsInstrumentation implements TypeInstrumentation {
   public static class TerminationAdvice {
     @Advice.OnMethodExit(suppress = Throwable.class, inline = false)
     public static void onExit(@Advice.This ThreadPoolExecutor pool) {
-      JdkExecutorMetrics.unregister(VirtualFieldHelper.POOLS, pool);
+      JdkExecutorMetrics.unregisterPool(VirtualFieldHelper.POOLS, VirtualFieldHelper.RETIRED, pool);
     }
   }
 
@@ -67,7 +73,8 @@ class ThreadPoolExecutorMetricsInstrumentation implements TypeInstrumentation {
   public static class RejectAdvice {
     @Advice.OnMethodEnter(suppress = Throwable.class, inline = false)
     public static void onEnter(@Advice.This ThreadPoolExecutor pool) {
-      JdkExecutorMetrics.reject(VirtualFieldHelper.POOLS.get(pool));
+      JdkExecutorMetrics.reject(
+          VirtualFieldHelper.POOLS.get(pool), VirtualFieldHelper.RETIRED, pool);
     }
   }
 }

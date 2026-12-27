@@ -14,6 +14,7 @@ import static org.awaitility.Awaitility.await;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.instrumentation.testing.junit.AgentInstrumentationExtension;
 import io.opentelemetry.instrumentation.testing.junit.InstrumentationExtension;
+import io.opentelemetry.javaagent.bootstrap.executor.metrics.JdkExecutorMetrics;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
@@ -88,6 +89,36 @@ class ThreadPoolExecutorMetricsTest {
     }
     assertThat(pool.awaitTermination(10, SECONDS)).isTrue();
     await().untilAsserted(() -> assertThat(data(name)).containsOnlyKeys("task.rejected"));
+  }
+
+  @Test
+  void ownerAndNameStayBoundAfterTermination() throws Exception {
+    ThreadPoolExecutor pool =
+        (ThreadPoolExecutor)
+            Executors.newFixedThreadPool(1, r -> new Thread(r, "invoices-4-worker-1"));
+    String type = pool.getClass().getName();
+    String name = "invoices-*-worker-*";
+    try {
+      JdkExecutorMetrics.reregister(pool, "billing", "all");
+      pool.submit(() -> {}).get(10, SECONDS);
+      JdkExecutorMetrics.reregister(pool, "changed", "trailing");
+      assertThat(snapshot(testing, name, type, "billing"))
+          .containsEntry("task.rejected", 0L)
+          .containsKey("thread.core");
+      assertThat(snapshot(testing, "invoices-4-worker-*", type, "changed")).isEmpty();
+    } finally {
+      pool.shutdown();
+    }
+    assertThat(pool.awaitTermination(10, SECONDS)).isTrue();
+    await()
+        .untilAsserted(
+            () ->
+                assertThat(snapshot(testing, name, type, "billing"))
+                    .containsOnlyKeys("task.rejected"));
+    assertThatThrownBy(() -> pool.execute(() -> {})).isInstanceOf(RejectedExecutionException.class);
+    assertThat(snapshot(testing, name, type, "billing"))
+        .containsOnlyKeys("task.rejected")
+        .containsEntry("task.rejected", 1L);
   }
 
   @Test

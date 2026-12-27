@@ -8,10 +8,20 @@ package io.opentelemetry.javaagent.bootstrap.executor.metrics;
 import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static java.util.Collections.emptySet;
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static java.util.logging.Level.WARNING;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.metrics.BatchCallback;
+import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.data.LongPointData;
 import io.opentelemetry.sdk.metrics.data.MetricData;
@@ -23,6 +33,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -49,6 +64,89 @@ class ExecutorMetricsRegistryTest {
     assertThat(ExecutorMetricsRegistry.normalize(null, "all")).isEqualTo("unknown");
     assertThat(ExecutorMetricsRegistry.normalize("", "all")).isEqualTo("unknown");
     assertThat(ExecutorMetricsRegistry.normalize("   ", "all")).isEqualTo("unknown");
+  }
+
+  @Test
+  void lastUnknownSlotDoesNotConsumeOverflowWarning() {
+    Logger logger = Logger.getLogger(ExecutorMetricsRegistry.class.getName());
+    AtomicInteger warnings = new AtomicInteger();
+    Handler handler =
+        new Handler() {
+          @Override
+          public void publish(LogRecord record) {
+            if (record.getLevel() == WARNING) {
+              warnings.incrementAndGet();
+            }
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    try {
+      for (int i = 0; i < 253; i++) {
+        registry.resolve("name-" + i + "-worker", ThreadPoolExecutor.class.getName(), null, null);
+      }
+      assertThat(registry.size()).isEqualTo(255);
+      SeriesAggregator last = registry.resolve("unknown", "custom", "orders", null);
+      assertThat(last).isNotNull();
+      assertThat(registry.size()).isEqualTo(256);
+      assertThat(warnings.get()).isZero();
+      assertThat(registry.resolve("extra", "custom", "orders", null)).isSameAs(last);
+      assertThat(warnings.get()).isOne();
+      assertThat(registry.resolve("another", "custom", "orders", null)).isSameAs(last);
+      assertThat(warnings.get()).isOne();
+    } finally {
+      logger.removeHandler(handler);
+    }
+  }
+
+  @Test
+  void concurrentAddDuringFailedCloseRegistersReplacement() {
+    Meter meter = mock(Meter.class);
+    Meter delegate = provider.get("close");
+    when(meter.counterBuilder(any())).thenAnswer(delegatesTo(delegate));
+    when(meter.upDownCounterBuilder(any())).thenAnswer(delegatesTo(delegate));
+    BatchCallback failing = mock(BatchCallback.class);
+    BatchCallback replacement = mock(BatchCallback.class);
+    AtomicReference<Runnable> collect = new AtomicReference<>();
+    AtomicInteger callbacks = new AtomicInteger();
+    SeriesAggregator series =
+        new SeriesAggregator(new JvmExecutorMetrics(meter), Attributes.empty());
+    when(meter.batchCallback(any(), any(), any(), any(), any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              assertThat(Thread.holdsLock(series)).isFalse();
+              collect.set(invocation.getArgument(0));
+              return callbacks.incrementAndGet() == 1 ? failing : replacement;
+            });
+    ActivePoolRef first = new ActivePoolRef(Runnable::run, 0, new WeakReference<>(emptySet()));
+    ActivePoolRef second = new ActivePoolRef(Runnable::run, 0, new WeakReference<>(emptySet()));
+    ExecutorService worker = Executors.newSingleThreadExecutor();
+    try {
+      doAnswer(
+              invocation -> {
+                assertThat(Thread.holdsLock(series)).isFalse();
+                worker.submit(() -> series.add(second)).get(10, SECONDS);
+                throw new IllegalStateException("close failed");
+              })
+          .when(failing)
+          .close();
+      series.add(first);
+      series.retire(first, 0);
+      assertThatThrownBy(() -> collect.get().run())
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("close failed");
+      assertThat(callbacks.get()).isEqualTo(2);
+      series.retire(second, 0);
+      collect.get().run();
+      verify(replacement).close();
+    } finally {
+      worker.shutdownNow();
+    }
   }
 
   @Test

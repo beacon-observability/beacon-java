@@ -147,11 +147,15 @@ public final class SeriesAggregator {
       metrics.completed.record(total, attributes);
     }
     if (closing != null) {
-      closing.close();
-      synchronized (this) {
-        changingCallback = false;
+      try {
+        closing.close();
+      } finally {
+        synchronized (this) {
+          changingCallback = false;
+        }
+        // A pool added during close could not register its callback, even if close threw.
+        ensureCallback();
       }
-      ensureCallback();
     }
   }
 }

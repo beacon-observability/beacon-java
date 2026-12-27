@@ -67,7 +67,11 @@ final class ExecutorMetricsRegistry {
       }
       // Reserve one overflow slot per admitted type/owner, including it in the global bound.
       if (series.size() < MAX_TRACKED_SERIES) {
-        series.computeIfAbsent(fallback, k -> new SeriesAggregator(metrics, k));
+        SeriesAggregator reserved =
+            series.computeIfAbsent(fallback, k -> new SeriesAggregator(metrics, k));
+        if (requested.equals(fallback)) {
+          return reserved;
+        }
       }
       if (series.size() < MAX_TRACKED_SERIES) {
         return series.computeIfAbsent(requested, k -> new SeriesAggregator(metrics, k));

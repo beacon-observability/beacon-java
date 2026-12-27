@@ -9,10 +9,12 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static io.opentelemetry.instrumentation.executor.metrics.JvmExecutorMetricsAssertions.snapshot;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import io.opentelemetry.instrumentation.executor.metrics.JvmExecutorMetricsAssertions;
 import io.opentelemetry.instrumentation.testing.junit.AgentInstrumentationExtension;
 import io.opentelemetry.instrumentation.testing.junit.InstrumentationExtension;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -33,12 +35,19 @@ class NormalizationTest {
           JvmExecutorMetricsAssertions.allDigits() ? "pool-*-thread-*" : "pool-1-thread-*";
       if (System.getProperty("otel.config.file") != null) {
         // YAML installs a separate periodic reader, so the testing extension cannot flush it.
-        assertThat(
-                testing.metrics().stream()
-                    .filter(metric -> metric.getName().equals("jvm.executor.thread.count"))
-                    .flatMap(metric -> metric.getLongSumData().getPoints().stream()))
-            .anyMatch(
-                point -> name.equals(point.getAttributes().get(stringKey("jvm.executor.name"))));
+        await()
+            .atMost(Duration.ofSeconds(30))
+            .untilAsserted(
+                () ->
+                    assertThat(
+                            testing.metrics().stream()
+                                .filter(
+                                    metric -> metric.getName().equals("jvm.executor.thread.count"))
+                                .flatMap(metric -> metric.getLongSumData().getPoints().stream()))
+                        .anyMatch(
+                            point ->
+                                name.equals(
+                                    point.getAttributes().get(stringKey("jvm.executor.name")))));
       } else {
         Map<String, Long> data = snapshot(testing, name, ThreadPoolExecutor.class.getName(), null);
         assertThat(data).containsKey("thread.count.active");

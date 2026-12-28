@@ -4,6 +4,8 @@ This file records Beacon product changes only. The root [CHANGELOG.md](../CHANGE
 
 ## Unreleased
 
+## Version 1.5.5 (2026-12-28)
+
 ### Added
 
 - Enable [JVM executor metrics](EXECUTOR-METRICS.md) with `OTEL_INSTRUMENTATION_EXECUTOR_METRICS_ENABLED=true` to monitor worker usage, queue capacity and task counts. Completed task totals remain available to all metric readers after shutdown. Java 21+ thread-per-task executors count cancelled tasks until their threads exit. The default is off.

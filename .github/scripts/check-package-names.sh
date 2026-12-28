@@ -75,3 +75,14 @@ for dir in $(find instrumentation -name "*.java" | grep library/src/main/java | 
   fi
 
 done
+
+# This JDK instrumentation has no versioned library module.
+executor_sources=instrumentation/executor-metrics/javaagent/src/main/java
+executor_package=io/opentelemetry/javaagent/instrumentation/executor/metrics
+[[ -d "$executor_sources/$executor_package" ]] || exit 1
+while IFS= read -r -d '' source_file; do
+  if [[ "${source_file%/*}" != "$executor_sources/$executor_package" ]]; then
+    echo "ERROR: $source_file"
+    exit 1
+  fi
+done < <(find "$executor_sources" -name '*.java' -print0)

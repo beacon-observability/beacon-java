@@ -1,0 +1,15 @@
+file_format: "1.1"
+distribution:
+  javaagent:
+    instrumentation:
+      enabled: [executor_metrics]
+instrumentation/development:
+  java:
+    executor_metrics:
+      name_normalization/development: all
+meter_provider:
+  readers:
+    - periodic:
+        interval: 100
+        exporter:
+          agent_test: {}

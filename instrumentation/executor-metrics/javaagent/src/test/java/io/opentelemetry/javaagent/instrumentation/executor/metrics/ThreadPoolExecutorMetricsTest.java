@@ -88,7 +88,9 @@ class ThreadPoolExecutorMetricsTest {
       pool.shutdown();
     }
     assertThat(pool.awaitTermination(10, SECONDS)).isTrue();
-    await().untilAsserted(() -> assertThat(data(name)).containsOnlyKeys("task.rejected"));
+    await()
+        .untilAsserted(
+            () -> assertThat(data(name)).containsOnlyKeys("task.completed", "task.rejected"));
   }
 
   @Test
@@ -114,10 +116,10 @@ class ThreadPoolExecutorMetricsTest {
         .untilAsserted(
             () ->
                 assertThat(snapshot(testing, name, type, "billing"))
-                    .containsOnlyKeys("task.rejected"));
+                    .containsOnlyKeys("task.completed", "task.rejected"));
     assertThatThrownBy(() -> pool.execute(() -> {})).isInstanceOf(RejectedExecutionException.class);
     assertThat(snapshot(testing, name, type, "billing"))
-        .containsOnlyKeys("task.rejected")
+        .containsOnlyKeys("task.completed", "task.rejected")
         .containsEntry("task.rejected", 1L);
   }
 

@@ -11,7 +11,6 @@ import io.opentelemetry.api.metrics.MeterBuilder;
 import io.opentelemetry.instrumentation.api.incubator.config.internal.DeclarativeConfigUtil;
 import io.opentelemetry.instrumentation.api.internal.EmbeddedInstrumentationProperties;
 import io.opentelemetry.instrumentation.api.util.VirtualField;
-import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -64,14 +63,20 @@ public final class JdkExecutorMetrics {
   }
 
   public static void registerPerTask(
-      VirtualField<Executor, ExecutorRegistration> field, Executor executor, Set<Thread> threads) {
+      VirtualField<Executor, ExecutorRegistration> field, Executor executor) {
     perTaskField = field;
-    field.set(executor, new ExecutorRegistration(0, threads));
+    field.set(executor, new ExecutorRegistration(0, new PerTaskWorkers()));
   }
 
   public static void onWorkerThreadStarted(
       ExecutorRegistration registration, Executor executor, Thread worker) {
-    if (registration != null && registration.awaitingWorkerThread) {
+    if (registration == null) {
+      return;
+    }
+    if (registration.workers != null) {
+      registration.workers.started(worker);
+    }
+    if (registration.awaitingWorkerThread) {
       registration.start(Holder.REGISTRY, executor, worker.getName());
     }
   }

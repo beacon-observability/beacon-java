@@ -6,7 +6,6 @@
 package io.opentelemetry.javaagent.bootstrap.executor.metrics;
 
 import static io.opentelemetry.api.common.AttributeKey.stringKey;
-import static java.util.Collections.emptySet;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static java.util.logging.Level.WARNING;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,8 +42,9 @@ import org.junit.jupiter.api.Test;
 
 class ExecutorMetricsRegistryTest {
   private final InMemoryMetricReader reader = InMemoryMetricReader.create();
+  private final InMemoryMetricReader slow = InMemoryMetricReader.create();
   private final SdkMeterProvider provider =
-      SdkMeterProvider.builder().registerMetricReader(reader).build();
+      SdkMeterProvider.builder().registerMetricReader(reader).registerMetricReader(slow).build();
   private final ExecutorMetricsRegistry registry =
       new ExecutorMetricsRegistry(provider.get("test"), "trailing");
 
@@ -123,8 +123,8 @@ class ExecutorMetricsRegistryTest {
               collect.set(invocation.getArgument(0));
               return callbacks.incrementAndGet() == 1 ? failing : replacement;
             });
-    ActivePoolRef first = new ActivePoolRef(Runnable::run, 0, new WeakReference<>(emptySet()));
-    ActivePoolRef second = new ActivePoolRef(Runnable::run, 0, new WeakReference<>(emptySet()));
+    ActivePoolRef first = new ActivePoolRef(Runnable::run, 0, new PerTaskWorkers());
+    ActivePoolRef second = new ActivePoolRef(Runnable::run, 0, new PerTaskWorkers());
     ExecutorService worker = Executors.newSingleThreadExecutor();
     try {
       doAnswer(
@@ -201,7 +201,7 @@ class ExecutorMetricsRegistryTest {
   private WeakReference<SeriesAggregator> retireBeforeFirstCollection() {
     SeriesAggregator series =
         new SeriesAggregator(new JvmExecutorMetrics(provider.get("rapid")), Attributes.empty());
-    ActivePoolRef ref = new ActivePoolRef(Runnable::run, 0, new WeakReference<>(emptySet()));
+    ActivePoolRef ref = new ActivePoolRef(Runnable::run, 0, new PerTaskWorkers());
     series.add(ref);
     series.retire(ref, 0);
     return new WeakReference<>(series);
@@ -253,6 +253,33 @@ class ExecutorMetricsRegistryTest {
   }
 
   @Test
+  void staggeredReadersSeeEveryRetiredTotal() {
+    Pool first = new Pool(5);
+    start(first).close(first);
+    assertRetired(reader, 5);
+    assertRetired(slow, 5);
+    assertRetired(reader, 5);
+
+    Pool second = new Pool(3);
+    ExecutorRegistration registration = start(second);
+    totals(8, 4);
+    assertThat(value(slow.collectAllMetrics(), "task.completed")).isEqualTo(8);
+    second.tasks += 4;
+    registration.close(second);
+    assertRetired(slow, 12);
+    assertRetired(reader, 12);
+    assertRetired(slow, 12);
+  }
+
+  private static void assertRetired(InMemoryMetricReader source, long expected) {
+    Collection<MetricData> metrics = source.collectAllMetrics();
+    assertThat(metrics)
+        .extracting(MetricData::getName)
+        .containsExactlyInAnyOrder("jvm.executor.task.completed", "jvm.executor.task.rejected");
+    assertThat(value(metrics, "task.completed")).isEqualTo(expected);
+  }
+
+  @Test
   void retirementAndReopening() {
     Pool first = new Pool(3);
     Pool second = new Pool(5);
@@ -265,9 +292,7 @@ class ExecutorMetricsRegistryTest {
     totals(9, 4);
     b.close(second);
     totals(9, 4);
-    assertThat(reader.collectAllMetrics())
-        .extracting(MetricData::getName)
-        .containsExactly("jvm.executor.task.rejected");
+    assertRetired(reader, 9);
     Pool third = new Pool(7);
     ExecutorRegistration c = start(third);
     totals(16, 6);
@@ -295,25 +320,31 @@ class ExecutorMetricsRegistryTest {
     totals(7, 4);
     registration.close(pool);
     totals(7, 4);
-    assertThat(reader.collectAllMetrics())
-        .extracting(MetricData::getName)
-        .containsExactly("jvm.executor.task.rejected");
+    assertRetired(reader, 7);
   }
 
   @Test
   void closeDuringRegistration() throws Exception {
     ExecutorService worker = Executors.newFixedThreadPool(2);
     try {
+      long expected = 0;
       for (int i = 0; i < 100; i++) {
         Pool pool = new Pool(1);
         ExecutorRegistration registration = new ExecutorRegistration(1, null);
-        Future<?> start = worker.submit(() -> registration.start(registry, pool, "worker"));
+        registration.reregister("orders", "all");
+        Future<?> start =
+            worker.submit(() -> registration.start(registry, pool, "pool-2-thread-3"));
         Future<?> close = worker.submit(() -> registration.close(pool));
         start.get(10, SECONDS);
         close.get(10, SECONDS);
-        reader.collectAllMetrics();
-        assertThat(reader.collectAllMetrics())
-            .noneMatch(metric -> metric.getName().endsWith("completed"));
+        if (registration.boundSeries() != null) {
+          expected++;
+        }
+        if (expected == 0) {
+          assertThat(reader.collectAllMetrics()).isEmpty();
+        } else {
+          assertRetired(reader, expected);
+        }
       }
     } finally {
       worker.shutdownNow();

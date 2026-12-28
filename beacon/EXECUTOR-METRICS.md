@@ -42,6 +42,12 @@ ExecutorService orders = Executors.newThreadPerTaskExecutor(
     Thread.ofVirtual().name("orders-vt-", 0).factory());
 ```
 
+The agent leaves the factory unchanged. It counts successfully started workers until
+their threads exit. Cancelling a future does not reduce the count while its worker
+keeps running, even if the executor has already reported termination. An open pool
+with no running threads reports zero. After shutdown the group disappears once
+all its workers have exited and no other pool in the group remains open.
+
 ## Metrics and dimensions
 
 The scope is `io.opentelemetry.executor-metrics`. The following development metrics
@@ -64,8 +70,10 @@ integration sets it before the first worker starts.
 
 Pools with matching name, type and owner share totals. A limit or capacity at least
 `Integer.MAX_VALUE` makes that dimension unbounded for the group. During shutdown,
-metrics continue while tasks drain. After termination the agent retains cumulative
-counts for reuse and stops reporting instantaneous measurements for empty groups.
+metrics continue while tasks drain. Once the last regular pool in a group terminates,
+only cumulative completed and rejected counts remain. Every metric reader can
+observe the final completed count on its own schedule, even if the pool terminated
+before its first collection. A new pool in the same group adds to those totals.
 Rejected submissions to an already terminated worker pool still count under its original identity.
 For a pool garbage collected without shutdown, only completed tasks seen by the
 last collection are retained. A pool collected before its first observation can

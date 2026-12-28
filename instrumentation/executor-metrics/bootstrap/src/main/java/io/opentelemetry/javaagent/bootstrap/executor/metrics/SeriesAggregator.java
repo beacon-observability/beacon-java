@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.annotation.Nullable;
 
 public final class SeriesAggregator {
@@ -20,6 +21,7 @@ public final class SeriesAggregator {
   private final Attributes active;
   private final Attributes idle;
   private final Set<ActivePoolRef> pools = ConcurrentHashMap.newKeySet();
+  private final AtomicInteger untilSweep = new AtomicInteger(64);
   @Nullable private BatchCallback callback;
   private boolean changingCallback;
   // Credit only positive deltas, so the total already includes every retired pool.
@@ -38,7 +40,12 @@ public final class SeriesAggregator {
   }
 
   void add(ActivePoolRef pool) {
-    perTask = pool.threads != null;
+    perTask = pool.workers != null;
+    // Also reclaim drained pools when the SDK has no readers.
+    if (perTask && untilSweep.decrementAndGet() == 0) {
+      pools.removeIf(ref -> ref.get() == null && ref.workers != null && ref.workers.active() == 0);
+      untilSweep.set(Math.max(64, pools.size()));
+    }
     pools.add(pool);
     ensureCallback();
   }
@@ -77,9 +84,16 @@ public final class SeriesAggregator {
   }
 
   void retire(ActivePoolRef ref, long value) {
-    credit(ref, value);
+    if (ref.workers != null) {
+      // JDK 21 can terminate the executor before cancelled workers exit.
+      ref.clear();
+      if (ref.workers.active() != 0) {
+        return;
+      }
+    } else {
+      credit(ref, value);
+    }
     pools.remove(ref);
-    // Keep the callback until the next collection exports the final cumulative value.
   }
 
   private void collect() {
@@ -95,14 +109,16 @@ public final class SeriesAggregator {
     for (Iterator<ActivePoolRef> it = pools.iterator(); it.hasNext(); ) {
       ActivePoolRef ref = it.next();
       Executor executor = ref.get();
-      if (executor == null) {
-        it.remove();
-      } else if (ref.threads != null) {
-        Set<Thread> threads = ref.threads.get();
-        if (threads != null) {
-          busy += threads.size();
+      if (ref.workers != null) {
+        int running = ref.workers.active();
+        if (executor == null && running == 0) {
+          it.remove();
+        } else {
+          busy += running;
           live = true;
         }
+      } else if (executor == null) {
+        it.remove();
       } else {
         ThreadPoolExecutor pool = (ThreadPoolExecutor) executor;
         int running = pool.getActiveCount();
@@ -137,7 +153,8 @@ public final class SeriesAggregator {
     BatchCallback closing = null;
     synchronized (this) {
       total = completed;
-      if (pools.isEmpty() && callback != null) {
+      // Each reader collects independently. Keep the bounded cumulative series observable.
+      if (perTask && pools.isEmpty() && callback != null) {
         closing = callback;
         callback = null;
         changingCallback = true;

@@ -5,16 +5,13 @@
 
 package io.opentelemetry.javaagent.bootstrap.executor.metrics;
 
-import java.lang.ref.WeakReference;
-import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
 import javax.annotation.Nullable;
 
 public final class ExecutorRegistration {
   private final long capacity;
-  // A running thread may itself reference the executor. Keep the fallback VirtualField value weak.
-  @Nullable private final WeakReference<Set<Thread>> threads;
+  @Nullable final PerTaskWorkers workers;
   volatile boolean awaitingWorkerThread = true;
   @Nullable private String owner;
   @Nullable private String normalization;
@@ -23,9 +20,9 @@ public final class ExecutorRegistration {
   @Nullable private SeriesAggregator series;
   @Nullable private ActivePoolRef ref;
 
-  ExecutorRegistration(long capacity, @Nullable Set<Thread> threads) {
+  ExecutorRegistration(long capacity, @Nullable PerTaskWorkers workers) {
     this.capacity = capacity;
-    this.threads = threads == null ? null : new WeakReference<>(threads);
+    this.workers = workers;
   }
 
   public synchronized void reregister(String owner, String normalization) {
@@ -48,7 +45,7 @@ public final class ExecutorRegistration {
     if (target == null) {
       return;
     }
-    ActivePoolRef active = new ActivePoolRef(pool, capacity, threads);
+    ActivePoolRef active = new ActivePoolRef(pool, capacity, workers);
     target.add(active);
     long rejected;
     boolean retire;
@@ -61,7 +58,7 @@ public final class ExecutorRegistration {
     if (retire) {
       target.retire(active, completed(pool));
     }
-    if (threads == null) {
+    if (workers == null) {
       target.reject(rejected);
     }
   }

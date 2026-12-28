@@ -12,7 +12,6 @@ import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 import io.opentelemetry.javaagent.bootstrap.executor.metrics.JdkExecutorMetrics;
 import io.opentelemetry.javaagent.extension.instrumentation.TypeInstrumentation;
 import io.opentelemetry.javaagent.extension.instrumentation.TypeTransformer;
-import java.util.Set;
 import java.util.concurrent.Executor;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.type.TypeDescription;
@@ -37,9 +36,8 @@ class ThreadPerTaskExecutorMetricsInstrumentation implements TypeInstrumentation
   @SuppressWarnings("unused")
   public static class ConstructorAdvice {
     @Advice.OnMethodExit(suppress = Throwable.class, inline = false)
-    public static void onExit(
-        @Advice.This Executor pool, @Advice.FieldValue("threads") Set<Thread> threads) {
-      JdkExecutorMetrics.registerPerTask(VirtualFieldHelper.PER_TASK, pool, threads);
+    public static void onExit(@Advice.This Executor pool) {
+      JdkExecutorMetrics.registerPerTask(VirtualFieldHelper.PER_TASK, pool);
     }
   }
 
